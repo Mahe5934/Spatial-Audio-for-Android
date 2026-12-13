@@ -53,6 +53,30 @@ patch_effects_xml() {
   cat "$_tmp" > "$_file" && rm -f "$_tmp"
 }
 
+# Print the config path if the device itself already declares the spatializer
+# effect: the framework looks it up by this UUID, and Pixel/OEM builds that ship
+# it must not be patched again. An earlier install of this module does not count;
+# then the live file is byte-identical to the module's own copy.
+existing_spatializer() {
+  _root=${1:-}
+  for _name in $FLAVOR_CONFIGS; do
+    _src=$(find_config "$_name" "$_root") || continue
+    grep -q "libspatialaudio\\.so\\|cc4677de-ff72-11eb-9a03-0242ac130003" "$_src" || continue
+    _rel=${_src#"$_root"}
+    for _copy in "$_root/data/adb/modules/${MODULE_ID:-}/system$_rel" \
+                 "$_root/data/adb/modules/${MODULE_ID:-}$_rel" \
+                 "$_root/data/adb/modules_update/${MODULE_ID:-}/system$_rel" \
+                 "$_root/data/adb/modules_update/${MODULE_ID:-}$_rel"; do
+      if [ -f "$_copy" ] && cmp -s "$_copy" "$_src"; then
+        continue 2
+      fi
+    done
+    echo "$_src"
+    return 0
+  done
+  return 1
+}
+
 # Remove the entries added by patch_effects_xml. Idempotent. The file is
 # rewritten in place so the inode keeps its vendor_configs_file label.
 unpatch_effects_xml() {
@@ -64,8 +88,7 @@ unpatch_effects_xml() {
   cat "$_tmp" > "$_file" && rm -f "$_tmp"
 }
 
-# Copy and patch the effects configs that exist on the device into $1/system.
-# Only files that are really there are patched: creating an effects config the
+# Copy and patch the effects configs that exist on the device into $1/system.# Only files that are really there are patched: creating an effects config the
 # ROM does not ship would shadow nothing and could be picked up later by a HAL
 # that cannot load this library. Sets EFFECTS_PATCHED to the number of files.
 install_effects_configs() {

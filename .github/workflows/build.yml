@@ -5,6 +5,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# softprops/action-gh-release needs this; the default token is read-only, which
+# made every tag build fail at the release step and left releases without zips.
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest

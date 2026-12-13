@@ -205,6 +205,10 @@ disabling it) restores the stock config on the next boot.
 
 ## Limits
 
+- The installer aborts when the ROM already declares the spatializer effect
+  (library or UUID) and no earlier install of this module explains it. A ROM
+  that ships its own variant under a different UUID cannot be recognised that
+  way, but the framework would not use it either.
 - Validated on one device only: a Nothing Phone (2), Android 16, QSSI, KernelSU-Next
   + NoMount. There, the effect loads, the policy exposes `immersive_out`, the
   framework reports `isSpatializerEnabled:true`, and both WebUI states leave the

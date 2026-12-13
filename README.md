@@ -81,7 +81,9 @@ managers or other audio HALs may need changes, and there is no guarantee.
 ## How it works
 
 Everything that touches the system happens at install time, where `/vendor` et
-al. are readable:
+al. are readable. The installer first refuses a ROM that already registers a
+spatializer effect itself (Pixel, or an OEM build that already shipped one) — an
+earlier install of this module is recognised and does not trigger that.
 
 1. Copies `libspatialaudio.so` to `/vendor/lib64/soundfx/` and the matching
    tuning files to `/vendor/etc/spatializer/`.
@@ -124,6 +126,7 @@ instead of the old `sed` sweep. Details: `docs/DESIGN.md`.
 | "This package is for … but this device reports …" | Wrong zip, flash the other one. |
 | "soundfx libraries are AIDL-only" | Your effect HAL cannot load legacy `AELI` libraries. See `docs/DESIGN.md`. |
 | "No patchable audio effects config" | No `audio_effects*.xml` found under `/odm/etc`, `/vendor/etc`, `/system/etc`. Please report the device. |
+| "This ROM already registers a spatializer effect" | The ROM ships one itself (Pixel, or an OEM build that already included it). Nothing to install — use the ROM's own spatial audio. |
 | Installs, no spatial audio toggle | Look for the policy line in the install log. "No output route to attach a spatializer to" means the policy was left alone; the effect still loads, but the framework will not offer it. |
 | Effect loads, `isSpatializerEnabled:false` | `dumpsys audio` says the speaker is "not available for Spatial Audio": the blob's speaker (transaural) mode is off. Check that `persist.vendor.audio.spatializer.speaker_enabled=true` was applied. |
 | `cannot locate symbol __libcpp_verbose_abort` | The blob was replaced by an unpatched copy. Reflash the zip; the pinned blob is patched by `tools/fetch_blobs.py`. |

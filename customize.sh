@@ -32,6 +32,10 @@ if ! has_legacy_effect_loader; then
   die "This ROM's soundfx libraries are AIDL-only. The Pixel spatializer blob speaks the legacy AELI interface and cannot be loaded here."
 fi
 
+if _existing=$(existing_spatializer); then
+  die "This ROM already registers a spatializer effect ($_existing). Nothing to install; remove this module if a previous install is still active."
+fi
+
 # Library and tuning data. The device copy is replaced on purpose: the blob and
 # the mode_* files have to come from the same build.
 mkdir -p "$MODPATH/system/vendor/lib64/soundfx" "$MODPATH/system/vendor/etc/spatializer"

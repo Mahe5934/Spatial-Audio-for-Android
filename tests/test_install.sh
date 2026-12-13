@@ -128,4 +128,39 @@ mkdir -p "$work/empty"
 install_effects_configs "$work/mod3" "$work/empty"
 [ "$EFFECTS_PATCHED" = 0 ] || { echo "expected 0 patched files, got $EFFECTS_PATCHED" >&2; exit 1; }
 
+# A ROM that already ships the effect must be refused: either the library or the
+# effect UUID counts, with no previous module copy to explain it.
+export MODULE_ID=spatial_audio_aidl
+root="$work/device_stock"
+mkdir -p "$root/vendor/etc"
+sed 's|</libraries>|        <library name="spatializer" path="libspatialaudio.so"/>\n    </libraries>|' \
+  "$fx_effects" > "$root/vendor/etc/audio_effects.xml"
+if ! out=$(existing_spatializer "$root"); then
+  echo "stock: a ROM spatializer was not detected" >&2
+  exit 1
+fi
+[ "$out" = "$root/vendor/etc/audio_effects.xml" ] || { echo "stock: wrong path $out" >&2; exit 1; }
+
+# Same file, but served by a previous install of this module: not the ROM's.
+mod="$work/mod_prev"
+mkdir -p "$mod/system/vendor/etc"
+cp "$root/vendor/etc/audio_effects.xml" "$mod/system/vendor/etc/audio_effects.xml"
+root2="$work/device_prev"
+mkdir -p "$root2/vendor/etc" "$root2/data/adb/modules/$MODULE_ID/system/vendor/etc"
+cp "$root/vendor/etc/audio_effects.xml" "$root2/vendor/etc/audio_effects.xml"
+cp "$root/vendor/etc/audio_effects.xml" "$root2/data/adb/modules/$MODULE_ID/system/vendor/etc/audio_effects.xml"
+if out=$(existing_spatializer "$root2"); then
+  echo "reinstall: our own overlay was reported as a stock spatializer ($out)" >&2
+  exit 1
+fi
+
+# A config without the effect is fine.
+root3="$work/device_plain"
+mkdir -p "$root3/vendor/etc"
+cp "$fx_effects" "$root3/vendor/etc/audio_effects.xml"
+if out=$(existing_spatializer "$root3"); then
+  echo "plain: false positive ($out)" >&2
+  exit 1
+fi
+
 echo "all checks passed"
