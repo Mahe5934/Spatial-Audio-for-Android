@@ -52,7 +52,7 @@ for pair in aidl:aidl non-aidl:hidl; do
 {
   "version": "$VERSION",
   "versionCode": $VERSIONCODE,
-  "zipUrl": "https://github.com/akavkl/Spatial-Audio-for-Android/releases/latest/download/spatial_audio_$flavor.zip"
+  "zipUrl": "https://github.com/Mahe5934/Spatial-Audio-for-Android/releases/latest/download/spatial_audio_$flavor.zip"
 }
 EOF
 done
