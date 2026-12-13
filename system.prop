@@ -1,0 +1,9 @@
+# Applied by the manager at boot (before the audio HAL starts).
+# Stereo spatialization is gated on this prop plus the aconfig flag
+# com.android.media.audio.stereo_spatialization (frameworks/av SpatializerHelper).
+ro.audio.stereo_spatialization_enabled=true
+ro.audio.spatializer_enabled=true
+ro.audio.spatializer_binaural_enabled_default=true
+ro.audio.spatializer_transaural_enabled_default=true
+ro.audio.monitorRotation=true
+ro.audio.monitorWindowRotation=true
