@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Self-check for lib/effects.sh: patching is idempotent, keeps the document
-# valid, and refuses files it does not understand.
+# Self-check for lib/effects.sh and lib/policy.sh: patching is idempotent, keeps
+# the document valid, and refuses files it does not understand.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=../lib/effects.sh
 . "$ROOT/lib/effects.sh"
+# shellcheck source=../lib/policy.sh
+. "$ROOT/lib/policy.sh"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -45,6 +47,44 @@ if patch_effects_xml "$work/bad.xml"; then
 fi
 [ "$before" = "$(sha256sum "$work/bad.xml")" ] || {
   echo "modified a file it could not patch" >&2
+  exit 1
+}
+
+# Audio policy: one mix port, referenced from the output routes.
+cp "$ROOT/tests/fixtures/audio_policy_configuration.xml" "$work/policy.xml"
+patch_policy_xml "$work/policy.xml"
+
+grep -q 'AUDIO_OUTPUT_FLAG_SPATIALIZER' "$work/policy.xml"
+grep -q 'sources="primary output,deep_buffer,immersive_out"' "$work/policy.xml"
+
+python - "$work/policy.xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+root = ET.parse(sys.argv[1]).getroot()
+ports = [e.get("name") for e in root.iter("mixPort")]
+routes = [(e.get("sink"), e.get("sources")) for e in root.iter("route")]
+assert ports.count("immersive_out") == 1, ports
+assert "immersive_out" in dict(routes)["Speaker"].split(","), routes
+print("policy ok:", ports, routes)
+PY
+
+before=$(sha256sum "$work/policy.xml")
+patch_policy_xml "$work/policy.xml"
+[ "$before" = "$(sha256sum "$work/policy.xml")" ] || {
+  echo "policy patch is not idempotent" >&2
+  exit 1
+}
+
+# A policy without an output route cannot be hooked into.
+printf '<audioPolicyConfiguration version="7.0"><modules/></audioPolicyConfiguration>\n' > "$work/noroute.xml"
+before=$(sha256sum "$work/noroute.xml")
+if patch_policy_xml "$work/noroute.xml"; then
+  echo "unexpectedly patched a policy with no output route" >&2
+  exit 1
+fi
+[ "$before" = "$(sha256sum "$work/noroute.xml")" ] || {
+  echo "modified a policy it could not patch" >&2
   exit 1
 }
 

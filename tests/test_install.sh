@@ -1,46 +1,64 @@
 #!/usr/bin/env bash
-# Checks install_effects_configs(): which files get created, that the entries
-# are present exactly once, and that a config-less device reports zero.
+# Checks install_effects_configs() and install_policy_config(): which files get
+# created, that the entries are present exactly once, and that a config-less
+# device reports zero.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck shell=bash
-# FLAVOR_* are read by install_effects_configs().
+# FLAVOR_* and CONFIG_* are read by the functions under test.
 # shellcheck source=../lib/common.sh
 . "$ROOT/lib/common.sh"
 # shellcheck source=../lib/effects.sh
 . "$ROOT/lib/effects.sh"
+# shellcheck source=../lib/policy.sh
+. "$ROOT/lib/policy.sh"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-fixture="$ROOT/tests/fixtures/audio_effects.xml"
+fx_effects="$ROOT/tests/fixtures/audio_effects.xml"
+fx_policy="$ROOT/tests/fixtures/audio_policy_configuration.xml"
 
-# Pixel-like: only the legacy name exists, under /system.
+# Qualcomm-style: the framework reads the sku_<sku>_qssi directory first, so the
+# copy there is the only one that matters.
 root="$work/device1"
+mkdir -p "$root/vendor/etc/audio/sku_cape_qssi"
+cp "$fx_effects" "$root/vendor/etc/audio/sku_cape_qssi/audio_effects.xml"
+cp "$fx_policy" "$root/vendor/etc/audio/sku_cape_qssi/audio_policy_configuration.xml"
 mkdir -p "$root/system/etc"
-cp "$fixture" "$root/system/etc/audio_effects.xml"
+cp "$fx_effects" "$root/system/etc/audio_effects.xml"
 
-FLAVOR_PRIMARY_CONFIG=audio_effects_config.xml
+export CONFIG_SKU=cape CONFIG_VA_AOSP=1
 FLAVOR_CONFIGS="audio_effects_config.xml audio_effects.xml"
-export FLAVOR_PRIMARY_CONFIG FLAVOR_CONFIGS
+export FLAVOR_CONFIGS
 
 mod=$work/mod1
 install_effects_configs "$mod" "$root"
-[ "$EFFECTS_PATCHED" = 2 ] || { echo "aidl: expected 2 patched files, got $EFFECTS_PATCHED" >&2; exit 1; }
-for f in system/system/etc/audio_effects.xml system/system/etc/audio_effects_config.xml; do
-  [ -f "$mod/$f" ] || { echo "aidl: missing $f" >&2; exit 1; }
-  grep -q 'libspatialaudio\.so' "$mod/$f" || { echo "aidl: $f not patched" >&2; exit 1; }
-done
+[ "$EFFECTS_PATCHED" = 1 ] || { echo "aidl: expected 1 patched file, got $EFFECTS_PATCHED" >&2; exit 1; }
+f=system/vendor/etc/audio/sku_cape_qssi/audio_effects.xml
+[ -f "$mod/$f" ] || { echo "aidl: missing $f" >&2; exit 1; }
+grep -q 'libspatialaudio\.so' "$mod/$f" || { echo "aidl: $f not patched" >&2; exit 1; }
+[ ! -e "$mod/system/system/etc/audio_effects.xml" ] || { echo "aidl: patched a shadowed config" >&2; exit 1; }
+[ ! -e "$mod/system/vendor/etc/audio/sku_cape_qssi/audio_effects_config.xml" ] || {
+  echo "aidl: created a config the device does not have" >&2
+  exit 1
+}
 
-# HIDL: vendor config exists, only it is patched.
+install_policy_config "$mod" "$root"
+[ "$POLICY_PATCHED" = 1 ] || { echo "aidl: policy not patched" >&2; exit 1; }
+p=system/vendor/etc/audio/sku_cape_qssi/audio_policy_configuration.xml
+grep -q 'AUDIO_OUTPUT_FLAG_SPATIALIZER' "$mod/$p" || { echo "aidl: $p missing spatializer" >&2; exit 1; }
+
+# HIDL: plain vendor config, no SKU directory.
 root="$work/device2"
 mkdir -p "$root/vendor/etc"
-cp "$fixture" "$root/vendor/etc/audio_effects.xml"
+cp "$fx_effects" "$root/vendor/etc/audio_effects.xml"
+cp "$fx_policy" "$root/vendor/etc/audio_policy_configuration.xml"
 
-FLAVOR_PRIMARY_CONFIG=audio_effects.xml
+export CONFIG_SKU="" CONFIG_VA_AOSP=""
 FLAVOR_CONFIGS="audio_effects.xml"
-export FLAVOR_PRIMARY_CONFIG FLAVOR_CONFIGS
+export FLAVOR_CONFIGS
 
 mod=$work/mod2
 install_effects_configs "$mod" "$root"
@@ -54,10 +72,59 @@ install_effects_configs "$mod" "$root"
   echo "duplicate entries after reinstall" >&2
   exit 1
 }
+install_policy_config "$mod" "$root"
+[ "$(grep -c 'AUDIO_OUTPUT_FLAG_SPATIALIZER' "$mod/system/vendor/etc/audio_policy_configuration.xml")" = 1 ] || {
+  echo "duplicate spatializer ports after reinstall" >&2
+  exit 1
+}
+
+# NoMount serves the module inodes, so install has to retag them for the HAL.
+mod=$work/modlabels
+mkdir -p "$mod/system/vendor/lib64/soundfx" "$mod/system/vendor/etc/audio/sku_cape_qssi"
+: > "$mod/system/vendor/lib64/soundfx/libspatialaudio.so"
+: > "$mod/system/vendor/etc/audio/sku_cape_qssi/audio_effects.xml"
+mkdir -p "$work/bin"
+cat > "$work/bin/chcon" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$CHCON_LOG"
+EOF
+chmod +x "$work/bin/chcon"
+CHCON_LOG="$work/chcon.log" PATH="$work/bin:$PATH" fix_labels "$mod"
+grep -q 'u:object_r:vendor_configs_file:s0.*system/vendor/etc' "$work/chcon.log" || {
+  echo "labels: etc not retagged" >&2
+  exit 1
+}
+grep -q 'u:object_r:vendor_file:s0.*system/vendor/lib64' "$work/chcon.log" || {
+  echo "labels: lib64 not retagged" >&2
+  exit 1
+}
+# Missing chcon must not abort the install.
+mkdir -p "$work/nochcon"
+PATH="$work/nochcon" fix_labels "$mod" >/dev/null || {
+  echo "labels: fix_labels must tolerate a missing chcon" >&2
+  exit 1
+}
+
+# Reinstall: the device view is the previous module copy, already patched. The
+# file must still be installed, otherwise the reboot loses the policy patch.
+mod=$work/mod_reinstall
+install_policy_config "$mod" "$root"
+[ -f "$mod/system/vendor/etc/audio_policy_configuration.xml" ] || {
+  echo "reinstall: first install did not copy the policy" >&2
+  exit 1
+}
+install_policy_config "$mod" "$mod/system"
+[ -f "$mod/system/vendor/etc/audio_policy_configuration.xml" ] || {
+  echo "reinstall: patched policy was dropped" >&2
+  exit 1
+}
+grep -q 'AUDIO_OUTPUT_FLAG_SPATIALIZER' "$mod/system/vendor/etc/audio_policy_configuration.xml" || {
+  echo "reinstall: policy copy lost the spatializer output" >&2
+  exit 1
+}
 
 # No config at all: zero patched, so customize.sh aborts.
 mkdir -p "$work/empty"
-FLAVOR_CONFIGS="audio_effects.xml"
 install_effects_configs "$work/mod3" "$work/empty"
 [ "$EFFECTS_PATCHED" = 0 ] || { echo "expected 0 patched files, got $EFFECTS_PATCHED" >&2; exit 1; }
 

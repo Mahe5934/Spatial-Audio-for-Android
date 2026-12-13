@@ -2,8 +2,11 @@
 """Fetch the Pixel spatializer blobs from a device dump.
 
 The blobs are committed, so this is only needed when bumping the pinned build.
-    python tools/fetch_blobs.py          # download and verify
+    python tools/fetch_blobs.py          # download, verify, patch
     python tools/fetch_blobs.py --check  # verify the committed files only
+
+The .so file is patched after download (see tools/patch_blob.py), so the
+committed digest is PATCHED_SHA256, not the dump's digest.
 """
 
 import argparse
@@ -12,12 +15,18 @@ import pathlib
 import sys
 import urllib.request
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from patch_blob import patch_bytes  # noqa: E402
+
 BASE = "https://dumps.tadiphone.dev/dumps/{device}/plain/{path}?h={ref}"
 
 # Pixel 9 (komodo), Android 16, November 2025.
 KOMODO_REF = "komodo-user-16-BP3A.251105.015-14339231-release-keys"
 
-# dest (inside blobs/) -> (device, ref, path on device, sha256)
+# sha256 after patch_bytes().
+PATCHED_SHA256 = "446aac096aed762f4227a6e027aeb27fe10cfb4cbf43ff53fbe3c70156e51729"
+
+# dest (inside blobs/) -> (device, ref, path on device, sha256 before patching)
 SOURCES = {
     "aidl": {
         "lib64/soundfx/libspatialaudio.so": (
@@ -67,7 +76,8 @@ def main() -> int:
                     print(f"MISSING {target.relative_to(ROOT)}")
                     failures += 1
                     continue
-                if expected and digest(target.read_bytes()) != expected:
+                want = PATCHED_SHA256 if dest.endswith(".so") else expected
+                if want and digest(target.read_bytes()) != want:
                     print(f"CHANGED {target.relative_to(ROOT)}")
                     failures += 1
                 else:
@@ -86,9 +96,11 @@ def main() -> int:
                 print(f"sha256 mismatch for {dest}: {actual}", file=sys.stderr)
                 failures += 1
                 continue
+            if dest.endswith(".so"):
+                data = patch_bytes(data)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-            print(f"saved   {target.relative_to(ROOT)}  sha256={actual}")
+            print(f"saved   {target.relative_to(ROOT)}  sha256={digest(data)}")
 
     return 1 if failures else 0
 

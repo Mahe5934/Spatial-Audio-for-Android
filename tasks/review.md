@@ -41,3 +41,38 @@
 - Blob is aarch64 and Android 16; older devices get it only if their effect
   stack accepts `AELI` and their `libaudioutils`/`libcutils` provide
   `accumulate_by_audio_format` / `property_get_bool` (both still present in A16).
+
+# v0.3.3 — first successful device load
+
+Validated on a Nothing Phone (AIN065, Android 16, QSSI cape, KernelSU-Next +
+NoMount, stock policy without a spatializer output).
+
+## Device bugs found and fixed
+
+| Symptom | Root cause | Fix |
+|---|---|---|
+| `/system/etc` was patched, effect never loaded | the ROM reads the SKU config first (`/vendor/etc/audio/sku_cape_qssi`) | search order mirrors `audio_get_configuration_paths()` |
+| `Spatializer no supportted on this device` | no `AUDIO_OUTPUT_FLAG_SPATIALIZER` output | `lib/policy.sh` mix port + route references |
+| `dlopen: ... not found`, then `shdr mmap: Permission denied` | NoMount serves the module inode labeled `system_file` | `fix_labels` chcon at install |
+| `cannot locate symbol _ZNSt3__122__libcpp_verbose_abortEPKcz` | blob links the platform libc++; vendor namespace uses VNDK v32 libc++ | `tools/patch_blob.py` retargets the symbol to `abort` |
+| Effect loaded, speaker "not available for Spatial Audio" | blob exposes only `BINAURAL` unless a vendor prop is set | `persist.vendor.audio.spatializer.speaker_enabled=true` in `system.prop` |
+| Policy patch disappeared after reinstall + reboot | installer read its own mounted patched file and skipped the copy | always copy, patch the copy |
+
+## Verified on device
+
+- `ls -Z`: `vendor_file` on the blob, `vendor_configs_file` on tuning/config files.
+- `dumpsys media.audio_flinger`: `type 7 (SPATIALIZER)` output, PCM float 48 kHz.
+- `dumpsys media.audio_policy`: levels `[NONE MULTICHANNEL]`, modes
+  `[BINAURAL TRANSAURAL]`, active track on the spatializer output.
+- `dumpsys audio`: `mHasSpatializerEffect:true`, `isSpatializerEnabled:true`,
+  `mState:5` (enabled+available), binaural/transaural supported.
+
+## Still open
+
+- Pure-AIDL effect HALs: no AIDL-ABI spatializer blob exists in the dumps we
+  examined, and out-of-tree AIDL effect libraries cannot link the platform
+  binder/FMQ stack, so the AIDL package stays config/policy-only.
+- Head tracking has no sensor on this device (reported disabled, expected).
+- `mSpatializedChannelMasks` is empty in the policy dump; multichannel
+  spatialization depends on the content mask, stereo works via the stereo
+  spatialization feature flag.

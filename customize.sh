@@ -8,6 +8,7 @@ set -eu
 MODPATH=${MODPATH:-${0%/*}}
 . "$MODPATH/lib/common.sh"
 . "$MODPATH/lib/effects.sh"
+. "$MODPATH/lib/policy.sh"
 . "$MODPATH/flavor.conf"
 
 log "Spatial Audio $(sed -n 's/^version=//p' "$MODPATH/module.prop") - $FLAVOR_NAME"
@@ -39,8 +40,17 @@ cp -f "$MODPATH/blobs/etc/spatializer/"* "$MODPATH/system/vendor/etc/spatializer
 
 install_effects_configs "$MODPATH"
 [ "$EFFECTS_PATCHED" -gt 0 ] || die "No patchable audio effects config found on this device."
+
+# Optional: without it the effect loads but the framework never offers the
+# spatializer API or the settings toggle.
+install_policy_config "$MODPATH"
+
+# NoMount serves the module's own inodes, which are labeled system_file after
+# extraction; the audio HAL cannot read those (documented in docs/DESIGN.md).
+fix_labels "$MODPATH"
+
 rm -rf "$MODPATH/blobs"
-log "Installed ${FLAVOR_NAME} package, $EFFECTS_PATCHED config(s) patched."
+log "Installed ${FLAVOR_NAME} package, $EFFECTS_PATCHED config(s) patched, policy patch: $POLICY_PATCHED."
 
 # customize.sh is sourced by the installer, so strict mode must not leak: the
 # installer reads unset variables such as $REPLACE afterwards and `-u` would

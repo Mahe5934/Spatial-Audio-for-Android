@@ -7,3 +7,7 @@ ro.audio.spatializer_binaural_enabled_default=true
 ro.audio.spatializer_transaural_enabled_default=true
 ro.audio.monitorRotation=true
 ro.audio.monitorWindowRotation=true
+# The blob only advertises transaural (speaker) mode when this is set. Without
+# it the framework sees a binaural-only spatializer and marks the speaker as
+# "not available for Spatial Audio" (SpatializerHelper mode table).
+persist.vendor.audio.spatializer.speaker_enabled=true

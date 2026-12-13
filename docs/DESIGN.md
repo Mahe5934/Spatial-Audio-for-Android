@@ -12,6 +12,29 @@
 - Strings show `SPATIALIZER_PARAM_*` handling and one property read:
   `persist.vendor.audio.spatializer.speaker_enabled`.
 
+### One symbol is rewritten at fetch time
+
+The blob references `std::__1::__libcpp_verbose_abort(char const*, ...)`
+(`_ZNSt3__122__libcpp_verbose_abortEPKcz`) from `libc++.so`. Vendor libraries
+are loaded in the `vndk` linker namespace, whose `libc++.so` comes from the VNDK
+snapshot; on Android 12-era VNDK (v32) that symbol does not exist, and dlopen
+fails with `cannot locate symbol`. The platform `/system/lib64/libc++.so` has
+it, but the vendor namespace never sees that copy.
+
+`tools/patch_blob.py` rewrites the dynstr entry to `abort` (libc, already
+imported). The symbol is only reached on libc++ fatal paths, where abort is the
+intended outcome anyway. `tools/fetch_blobs.py` applies the patch after
+verifying the dump's sha256 and checks the patched digest
+(`446aac09…e51729`).
+
+### Speaker mode needs one property
+
+The blob advertises only `BINAURAL` until
+`persist.vendor.audio.spatializer.speaker_enabled=true`. The framework maps
+built-in speaker to `TRANSAURAL` (`SpatializerHelper.SPAT_MODE_FOR_DEVICE_TYPE`),
+so without the property the speaker is reported as "not available for Spatial
+Audio" and the feature stays off. `system.prop` sets it.
+
 The same library, with identical imports and exports, is shipped in the
 Android 17 dump. There is no AIDL-ABI variant of it in any dump examined
 (Pixel, Nothing, Samsung, Xiaomi).
@@ -25,10 +48,20 @@ Two different effect loading paths exist in Android 16:
 | Legacy factory (`libeffects.so`, `EffectsXmlConfigLoader.cpp`, `EffectsFactory.c`) | `audio_effects.xml` | libraries exporting `AELI` |
 | AOSP AIDL effect service (`hardware/interfaces/audio/aidl/default/EffectMain.cpp`, `EffectFactory.cpp`) | `audio_effects_config.xml` | libraries exporting `createEffect`/`queryEffect`/`destroyEffect` |
 
-Both take the first readable config from `/odm/etc`, `/vendor/etc`,
-`/system/etc` (`audio_get_configuration_paths()` in `system/media`, with
-vendor SKU subdirectories tried before `/vendor/etc`). The AIDL service has no
-fallback to `AELI`.
+Both take the first readable config from the same search list
+(`audio_get_configuration_paths()` in `system/media`):
+
+```
+/odm/etc
+/vendor/etc/audio/sku_<sku>_qssi    (only when ro.vendor.qti.va_aosp.support=1)
+/vendor/etc/audio/sku_<sku>
+/vendor/etc
+/vendor/etc/audio                   (only when va_aosp=1)
+/system/etc
+```
+
+On Qualcomm ROMs the SKU directory is the only file that is ever read; the
+`/system/etc` copy is dead weight. The AIDL service has no fallback to `AELI`.
 
 Pixel builds keep the legacy path even though their audio HAL is AIDL: the dump
 ships `libeffects.so` and an all-legacy `soundfx` directory, and stock Pixel
@@ -41,9 +74,9 @@ The blob and the loading rules do not line up with "AIDL vs non-AIDL", so the
 packages differ in what they can patch, not in the blob:
 
 - `aidl`: HAL guard on the AIDL service binary. Patches
-  `audio_effects_config.xml` (AOSP AIDL service name) and, when the device has
-  it, `audio_effects.xml` (Pixel-style HAL). If only the legacy file exists it is
-  copied to the AIDL name as well, so both paths see the effect.
+  `audio_effects_config.xml` (AOSP AIDL service name) and `audio_effects.xml`
+  (Pixel-style HAL), whichever of them the device actually ships. It does not
+  invent a config the ROM does not have.
 - `non-aidl`: HAL guard on the absence of that binary. Patches
   `audio_effects.xml` only.
 
@@ -60,7 +93,14 @@ Everything happens in `customize.sh`, where the real partitions are readable:
 2. Copy each effects config the device uses into the module at its original
    path and insert one `<library>` and one `<effect>` element with `awk`
    (idempotent, skips files that already mention the library).
-3. Remove the staging blobs.
+3. Add the spatializer output to `audio_policy_configuration.xml` when it is
+   missing: an `AUDIO_OUTPUT_FLAG_SPATIALIZER` mix port (PCM float, 48 kHz,
+   stereo) plus `,immersive_out` on every route that carries `primary output`.
+   `AudioPolicyManager::getSpatializerOutputProfile()` only accepts profiles
+   whose flag is exactly that value, and `canBeSpatialized()` needs the profile
+   to support the current output device, hence the route reference. The policy
+   file is left alone when it already declares the flag.
+4. Remove the staging blobs.
 
 No `post-fs-data.sh`, no `service.sh`, no boot log: the HAL reads the config
 once when it starts, and module files are mounted before that. The flags that
@@ -68,42 +108,47 @@ make spatialization available by default live in `system.prop`, which the
 manager applies itself.
 
 No `sepolicy.rule`: the old broad grants existed because v0.2f bind-mounted from
-`/data`, remounted `/data`, and ran `permissive`. Module files mounted by the
-manager keep partition labels. If a ROM still logs denials for
-`/vendor/lib64/soundfx/libspatialaudio.so` or the config, add the narrow rule
-then.
+`/data`, remounted `/data`, and ran `permissive`. KernelSU-Next + NoMount serves
+the module's own inodes, and those are labeled `system_file` after extraction;
+`audioserver` cannot open them. `customize.sh` therefore runs `chcon -R` on the
+module's `system/vendor/etc` (`vendor_configs_file`) and
+`system/vendor/lib64` (`vendor_file`). The label lives in the inode, so it
+survives reboots and updates. This is the same label the stock vendor tree has;
+nothing else is granted, so no policy was widened.
+
+## Removing the module
+
+The installer never edits the real partition, so deleting the module (or
+disabling it) restores the stock config on the next boot.
 
 ## Removed from v0.2f
 
 - 337 lines of `sed` that deleted OEM effects (`dirac`, `dtsaudio`, `sa3d`, …)
   and `postprocess`/`output_session_processing` blocks. It broke sound on
   devices whose effects it misparsed; the new patch only inserts.
-- The `immersive_out` audio-policy rewrite. It added a
-  `AUDIO_OUTPUT_FLAG_SPATIALIZER` mix port and appended `immersive_out` to
-  speaker/Line/A2DP sinks. It is invasive (it can break routing) and is not
-  needed on Pixel, so it is off by default. If a ROM needs it, apply by hand:
-  add
-
-  ```xml
-  <mixPort name="immersive_out" role="source" flags="AUDIO_OUTPUT_FLAG_SPATIALIZER">
-      <profile name="" format="AUDIO_FORMAT_PCM_FLOAT"
-               samplingRates="48000" channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
-  </mixPort>
-  ```
-
-  inside `<mixPorts>` and append `,immersive_out` to the `sink` list of the
-  outputs you want spatialized.
+- The `sed` storm is gone, but the audio-policy fix is not: v0.2f appended
+  `immersive_out` with line-range `sed`, which silently matched nothing or the
+  wrong element depending on formatting. v0.3.2 does the same job with an
+  `awk` pass that inserts the mix port once and rewrites only `sources`
+  attributes that already list `primary output`. It still changes routing
+  eligibility, so a layout the script does not recognise is reported and left
+  unpatched instead of being guessed at.
 - `/data` remount, `permissive *`, the bundled `libmagiskpolicy.so`, HAL kills,
   `resetprop`, AML integration and the 32-bit library trees.
 
 ## Limits
 
-- No device testing was possible while writing this; the install logic and the
-  XML patcher are tested, the blob path is not.
+- Validated on a Nothing Phone (AIN065, Android 16, QSSI) with KernelSU-Next +
+  NoMount: the effect loads, the policy exposes `immersive_out`, and the
+  framework reports `isSpatializerEnabled:true`. Other OEM policies are only
+  covered by the fixture tests.
 - 32-bit devices are unsupported: the dumped library is aarch64 only.
 - Configs under `/odm/etc` are patched through `system/odm`, which not every
   manager mounts; the installer warns when it happens.
-- ROMs whose effect HAL is AIDL-only need an AIDL-ABI spatializer. AOSP's
+- ROMs whose effect HAL is AIDL-only cannot load this blob. AIDL effect
+  libraries are loaded in the `vndk` namespace and link against platform
+  libraries (`libbinder`, `libfmq`, the AIDL `IEffect` stubs), so an out-of-tree
+  prebuilt cannot be dropped in; the ROM must ship one. AOSP's
   `libspatializersw` (`hardware/interfaces/audio/aidl/default/spatializer/`) is
-  the candidate, but it needs an NDK/AOSP build and is a plain software
-  spatializer, so it is not included.
+  built inside the ROM tree, and the AIDL package only patches the config and
+  policy so that such a library, when present, is used.

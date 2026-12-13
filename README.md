@@ -9,7 +9,7 @@ wrong one instead of flashing a no-op.
 
 | Package | Module ID | For devices with | Effects config patched |
 |---|---|---|---|
-| `spatial_audio_aidl.zip` | `spatial_audio_aidl` | an AIDL audio HAL (`/vendor/bin/hw/android.hardware.audio.service*`) | `audio_effects_config.xml` (AOSP AIDL effect service) and `audio_effects.xml` when present |
+| `spatial_audio_aidl.zip` | `spatial_audio_aidl` | an AIDL audio HAL (`/vendor/bin/hw/android.hardware.audio.service*`) | every effects config the ROM ships (`audio_effects_config.xml`, `audio_effects.xml`), SKU directories included |
 | `spatial_audio_non-aidl.zip` | `spatial_audio_hidl` | a HIDL / legacy audio HAL (no AIDL service binary) | `audio_effects.xml` |
 
 Both packages ship the same Pixel blob: it implements the legacy `AELI` effect
@@ -31,11 +31,14 @@ AOSP's pure AIDL effect HAL cannot load it — the installer says so and aborts.
 3. Verify:
 
 ```sh
-dumpsys media.audio_flinger | grep -i spatial
+dumpsys media.audio_flinger | grep -i spatial        # SPATIALIZER output thread
+dumpsys audio | grep -A10 'Spatial audio'            # mHasSpatializerEffect / isSpatializerEnabled
 ```
 
 Enable *Settings → Sound & vibration → Spatial audio* if your ROM shows the
-toggle.
+toggle. On ROMs without the toggle, `settings put secure spatial_audio_enabled 1`
+has no effect unless the framework's routing says the speaker/headset is
+available.
 
 ## How it works
 
@@ -44,20 +47,37 @@ al. are readable:
 
 1. Copies `libspatialaudio.so` to `/vendor/lib64/soundfx/` and the matching
    tuning files to `/vendor/etc/spatializer/`.
-2. Copies each effects config the device actually uses into the module at its
-   original path and inserts one `<library>` + one `<effect>` entry
+2. Finds audio configs the way the framework does: `/odm/etc`, the vendor SKU
+   directories (`/vendor/etc/audio/sku_<sku>[_qssi]`), `/vendor/etc/audio`,
+   `/vendor/etc`, `/system/etc`. On Qualcomm ROMs the SKU copy is the one that
+   is read at all.
+3. Copies each effects config that exists into the module at its original path
+   and inserts one `<library>` + one `<effect>` entry
    (`uuid cc4677de-ff72-11eb-9a03-0242ac130003`) with an idempotent `awk` pass.
-3. Deletes the staging blobs.
+4. Adds an `AUDIO_OUTPUT_FLAG_SPATIALIZER` output to the audio policy config
+   when the ROM has none, and references it from the existing output routes.
+   Without that profile the framework never creates its spatializer service, so
+   the effect would load but no app could use it and the toggle would not
+   appear.
+5. Retags the module's vendor files (`vendor_file`, `vendor_configs_file`).
+   KernelSU-Next's NoMount serves the module inodes directly, and `system_file`
+   is not readable by the audio HAL.
+6. Deletes the staging blobs.
 
 At boot the manager applies `system.prop` (stereo spatialization, binaural and
-head-tracking defaults). There are no module scripts at boot. The framework
-reads the effects config when the HAL starts, so install-time patching is
-enough.
+head-tracking defaults, speaker mode). There are no module scripts at boot. The
+framework reads the effects config when the HAL starts, so install-time patching
+is enough.
+
+The blob is pinned with a one-symbol rewrite: it references a libc++ function
+that the Android 12-era VNDK `libc++.so` does not export, so `tools/
+fetch_blobs.py` retargets it to `abort()` after verifying the dump's hash. The
+symbol only runs on libc++ fatal paths. See `docs/DESIGN.md`.
 
 Removed compared to v0.2f: the `sed` storm that deleted OEM effects, the
-`immersive_out` audio-policy rewrite, `/data` remount, `permissive *`, the
-bundled `magiskpolicy`, HAL kills and AML integration. Details and the manual
-policy snippet: `docs/DESIGN.md`.
+`/data` remount, `permissive *`, the bundled `magiskpolicy`, HAL kills and AML
+integration. The audio-policy fix is back, but as one narrow idempotent insert
+instead of the old `sed` sweep. Details: `docs/DESIGN.md`.
 
 ## Troubleshooting
 
@@ -66,7 +86,9 @@ policy snippet: `docs/DESIGN.md`.
 | "This package is for … but this device reports …" | Wrong zip, flash the other one. |
 | "soundfx libraries are AIDL-only" | Your effect HAL cannot load legacy `AELI` libraries. See `docs/DESIGN.md`. |
 | "No patchable audio effects config" | No `audio_effects*.xml` found under `/odm/etc`, `/vendor/etc`, `/system/etc`. Please report the device. |
-| Installs, but nothing happens | Some ROMs pin routing in `audio_policy_configuration.xml`; the old `immersive_out` hack is a manual step in `docs/DESIGN.md`. |
+| Installs, no spatial audio toggle | Look for the policy line in the install log. "No output route to attach a spatializer to" means the policy was left alone; the effect still loads, but the framework will not offer it. |
+| Effect loads, `isSpatializerEnabled:false` | `dumpsys audio` says the speaker is "not available for Spatial Audio": the blob's speaker (transaural) mode is off. Check that `persist.vendor.audio.spatializer.speaker_enabled=true` was applied. |
+| `cannot locate symbol __libcpp_verbose_abort` | The blob was replaced by an unpatched copy. Reflash the zip; the pinned blob is patched by `tools/fetch_blobs.py`. |
 | `/odm` warning during install | Config lives on `/odm`; not every manager mounts `system/odm`. |
 
 Uninstall by removing the module in the manager and rebooting. Nothing outside
@@ -75,24 +97,27 @@ the module directory is changed.
 ## Repository layout
 
 ```
-customize.sh              installer: guards, blob copy, config patching
+customize.sh              installer: guards, blob copy, config patching, labels
 system.prop               props applied by the manager at boot
-lib/common.sh             installer helpers, HAL detection, AELI probe
-lib/effects.sh            config discovery + idempotent XML patch
+lib/common.sh             installer helpers, HAL detection, AELI probe, labels
+lib/effects.sh            config discovery + idempotent effects XML patch
+lib/policy.sh             config discovery + idempotent spatializer output
 flavors/aidl, non-aidl    per-package metadata and target config names
 blobs/                    pinned Pixel blobs (per flavor + shared tuning data)
-tools/fetch_blobs.py      downloads / verifies the blobs against sha256
+tools/fetch_blobs.py      downloads / verifies / patches the blobs
+tools/patch_blob.py       one-symbol libc++ fix applied to the blob
 build.sh                  builds both zips into dist/
-tests/                    install and XML-patch self-checks
+tests/                    install, XML-patch and blob self-checks
 docs/                     design notes and maintainer runbook
 ```
 
 ## Development
 
 ```sh
-python tools/fetch_blobs.py --check   # verify pinned blobs
+python tools/fetch_blobs.py --check   # verify pinned (patched) blobs
 bash tests/test_patch.sh              # XML patch self-check
 bash tests/test_install.sh            # installer matrix self-check
+bash tests/test_blob.sh               # blob symbol-patch self-check
 bash build.sh                         # dist/spatial_audio_{aidl,non-aidl}.zip
 ```
 

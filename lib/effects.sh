@@ -1,18 +1,30 @@
-# Audio effects config discovery and patching.
+# Audio config discovery (effects XML + audio policy XML) and effects patching.
 # Runs at install time, when the real partitions are readable. Every function
 # takes an optional root prefix so the logic can be tested off-device.
 # shellcheck shell=sh
 
-# /odm, /vendor, /system in the order the framework searches them
-# (audio_get_configuration_paths() in system/media).
+# Mirrors audio_get_configuration_paths() from
+# system/media/audio/include/system/audio_config.h. On Qualcomm devices the
+# SKU directories come before /vendor/etc and /system/etc, so the SKU copy is
+# the file the framework actually reads.
 config_search_dirs() {
-  for _d in /odm/etc /vendor/etc /system/etc; do
-    [ -d "${1:-}$_d" ] && echo "${1:-}$_d"
+  _root=${1:-}
+  _sku=${CONFIG_SKU-$(getprop ro.boot.product.vendor.sku 2>/dev/null)}
+  _va=${CONFIG_VA_AOSP-$(getprop ro.vendor.qti.va_aosp.support 2>/dev/null)}
+  set -- "$_root/odm/etc"
+  if [ -n "$_sku" ]; then
+    [ "$_va" = 1 ] && set -- "$@" "$_root/vendor/etc/audio/sku_${_sku}_qssi"
+    set -- "$@" "$_root/vendor/etc/audio/sku_$_sku"
+  fi
+  [ "$_va" = 1 ] && set -- "$@" "$_root/vendor/etc/audio"
+  set -- "$@" "$_root/vendor/etc" "$_root/system/etc"
+  for _d in "$@"; do
+    [ -d "$_d" ] && echo "$_d"
   done
 }
 
 # Print the path of the first readable config called $1, or nothing.
-find_effects_config() {
+find_config() {
   for _d in $(config_search_dirs "${2:-}"); do
     if [ -f "$_d/$1" ]; then
       echo "$_d/$1"
@@ -41,26 +53,19 @@ patch_effects_xml() {
   cat "$_tmp" > "$_file" && rm -f "$_tmp"
 }
 
-# Copy and patch the device's effects configs into $1/system.
-# Sets EFFECTS_PATCHED to the number of files patched. $2 is an optional root
-# prefix used by the tests.
+# Copy and patch the effects configs that exist on the device into $1/system.
+# Only files that are really there are patched: creating an effects config the
+# ROM does not ship would shadow nothing and could be picked up later by a HAL
+# that cannot load this library. Sets EFFECTS_PATCHED to the number of files.
 install_effects_configs() {
   _modpath=$1
   _root=${2:-}
   EFFECTS_PATCHED=0
 
   for _name in $FLAVOR_CONFIGS; do
-    _src=$(find_effects_config "$_name" "$_root" || true)
-    if [ -z "$_src" ] && [ "$_name" = "$FLAVOR_PRIMARY_CONFIG" ]; then
-      for _alt in $FLAVOR_CONFIGS; do
-        _src=$(find_effects_config "$_alt" "$_root" || true)
-        [ -n "$_src" ] && break
-      done
-    fi
-    [ -n "$_src" ] || continue
-
+    _src=$(find_config "$_name" "$_root") || continue
     _rel=${_src#"$_root"}
-    _dst="$_modpath/system${_rel%/*}/$_name"
+    _dst="$_modpath/system$_rel"
     mkdir -p "${_dst%/*}"
     cp -f "$_src" "$_dst"
 
@@ -74,7 +79,7 @@ install_effects_configs() {
       /odm/*) warn "Patched $_src, but some managers do not mount /odm overlays." ;;
     esac
 
-    log "Patched ${_rel%/*}/$_name"
+    log "Patched $_rel"
     EFFECTS_PATCHED=$((EFFECTS_PATCHED + 1))
   done
 }

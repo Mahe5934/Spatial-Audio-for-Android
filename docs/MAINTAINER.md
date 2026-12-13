@@ -22,6 +22,9 @@
 
    `AELI` must be there. If `createEffect` shows up instead, the blob is an AIDL
    library and the packaging assumptions in `docs/DESIGN.md` need revisiting.
+   `fetch_blobs.py` applies `tools/patch_blob.py` automatically and `--check`
+   compares against the patched digest, so do not compare the committed `.so`
+   with the dump's sha256.
 5. Bump `VERSION`/`VERSIONCODE` in `build.sh`, run `bash build.sh`, flash and
    validate on a device.
 
@@ -33,18 +36,35 @@ should not depend on it staying online.
 ```sh
 # was the module mounted?
 ls -l /vendor/lib64/soundfx/libspatialaudio.so
-grep -c libspatialaudio /vendor/etc/audio_effects.xml /vendor/etc/audio_effects_config.xml
 
-# is the effect registered?
+# which config did the installer patch? mirror the framework search order
+grep -c libspatialaudio /odm/etc/audio_effects*.xml \
+    /vendor/etc/audio/sku_*/audio_effects*.xml /vendor/etc/audio_effects*.xml \
+    /system/etc/audio_effects*.xml 2>/dev/null
+
+# is the spatializer output in the policy?
+grep -c AUDIO_OUTPUT_FLAG_SPATIALIZER /vendor/etc/audio/sku_*/audio_policy_configuration.xml
+
+# is the effect registered and is the framework spatializer alive?
 dumpsys media.audio_flinger | grep -i -A2 spatial
+dumpsys media.audio_policy | grep -i spatial
+dumpsys audio | grep -A10 'Spatial audio'   # isSpatializerEnabled must be true
+
+# NoMount: the module files must carry vendor labels, not system_file
+ls -Z /vendor/lib64/soundfx/libspatialaudio.so /vendor/etc/spatializer/base
 
 # which loader does the ROM use?
 ls /vendor/bin/hw | grep -i audio        # AIDL service binary?
 ls /vendor/lib64/soundfx | head          # legacy AELI libs, or *aidl.so?
 ```
 
-If `dumpsys` lists the effect but apps still do not spatialize, check the
-`immersive_out` note in `docs/DESIGN.md` before changing anything else.
+If the effect loads but apps still do not spatialize, check that the policy
+copy in the module is the one the framework reads (SKU directory first) and
+look for `EffectsFactoryConfigLoader`/`DecibelSpatializer` in `logcat`. A
+`shdr mmap failed` right after a manual `chcon` is stale NoMount state: reboot.
+If `isSpatializerEnabled` stays false while the effect loaded, verify that
+`persist.vendor.audio.spatializer.speaker_enabled` is `true`; without it the
+blob reports binaural only and the speaker is rejected by the framework.
 
 ## Release
 
