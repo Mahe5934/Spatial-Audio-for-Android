@@ -85,7 +85,7 @@ its `vendor_configs_file` inode label.
       head tracking is not fixable), `docs/MAINTAINER.md` (validation).
 - [x] Version 0.4.0 / 9; device test both directions, incl. after reboot.
 
-## 0.4.1 — crash-safe off + health report
+## 0.4.1 — crash-safe off + health report (superseded by 0.4.2)
 
 Bug: with the module installed and the toggle off, Nothing's Settings Bluetooth
 device page crashed (`java.lang.IllegalStateException: Can't get output without a
@@ -114,6 +114,31 @@ framework without a live effect handle, or with a stale level.
       row, no crash (`crashes=0`); on live → row back, `state=5`, no crash.
 - [x] Version 0.4.1 / 10, installed over the old module and rebooted;
       `toggle.sh`/`webroot` on device byte-identical to the repo.
+
+## 0.4.2 — remove the switch, keep the health report
+
+0.4.1's `off` only applied at the next reboot, which buys nothing over disabling
+the module (also reboot-bound). While re-checking, the ROM turned out to already
+have the live switch, and it only exists because this module registers the
+effect.
+
+- [x] Measured the ROM's per-device switch (Settings → Bluetooth → device →
+      Spatial audio) on the device: tap → `isSpatializerEnabled:false`,
+      `mState:6`, `mCapableSpatLevel:1` (effect still loaded) within a second,
+      no crash; tap again → `mState:5`. It writes the device's
+      `audio_device_inventory` entry, so it persists.
+- [x] Deleted the on/off (and `on`'s audioserver restart, `pending_reboot`,
+      `disabled`, `config` key, `set_inventory`). `toggle.sh` → `status.sh`,
+      read-only; `unpatch_effects_xml` stays because installs need it reverted,
+      not for a runtime switch.
+- [x] `webroot/index.html`: status page only, points at the ROM switch, keeps
+      the health panel and the tested-on-one-device note.
+- [x] `tests/test_toggle.sh` → `tests/test_status.sh`: working / idle /
+      not_loaded / crashed / not_mounted from stubbed dumpsys+logcat.
+- [x] `customize.sh` removes a stale `toggle.sh` left by 0.4.x updates.
+- [x] Version 0.4.2 / 11, installed, rebooted, `status.sh` → `health=working`,
+      stale `toggle.sh` gone, Bluetooth device page fine.
+- [x] Author/update metadata now Mahe5934 instead of the previous maintainer.
 
 ## Not done / open
 

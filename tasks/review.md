@@ -85,7 +85,7 @@ NoMount, stock policy without a spatializer output).
   `test_install.sh`, `test_blob.sh`, and the zip's `toggle.sh`/`webroot`
   hashes match the files installed on the device.
 
-## v0.4.1 — crash-safe off + health report (validated on the same phone)
+## v0.4.1 — crash-safe off + health report (superseded by v0.4.2)
 
 - Reproduced the reported bug and found the cause: `logcat -b crash` on the
   Nothing ROM shows `IllegalStateException: Can't get output without a
@@ -108,6 +108,26 @@ NoMount, stock policy without a spatializer output).
   It now matches the effect descriptor.
 - Waiting cost: `on` takes 10–25 s (audioserver restart + poll); `off` needs a
   reboot, which the page states. Both are documented in `docs/DESIGN.md`.
+- Superseded: a reboot-only off is no better than disabling the module, so the
+  switch was removed in 0.4.2 rather than shipped.
+
+## v0.4.2 — status-only WebUI (validated on the same phone)
+
+- The ROM's own per-device switch was measured, not assumed: on the paired-device
+  page it moves the framework 5 → 6 on the first tap
+  (`isSpatializerEnabled:false`, `mCapableSpatLevel` stays 1, effect handle
+  intact) and back to 5 on the second, with an empty crash buffer and the page
+  still in the foreground. It writes `audio_device_inventory`
+  (`8,C4:77:64:AC:D9:5F,0,...`), so it survives a reboot.
+- Therefore the module ships no switch: `status.sh` is read-only, `tests/
+  test_status.sh` covers its five verdicts offline, and both `bash -n`,
+  `shellcheck -S warning` and `node --check` pass.
+- 0.4.2 installed on the device (`ksud module install`) and rebooted:
+  `status.sh` reports `mounted=yes effect=loaded enabled=true state=5 level=1
+  crashes=0 health=working`; the stale `toggle.sh` from 0.4.x is gone.
+- Trade-off accepted: users on a ROM that never surfaces the OEM spatial audio
+  switch have no per-device off; the remaining option there is disabling the
+  module (reboot), which is the same cost as any module-level switch would have.
 
 ## Still open
 

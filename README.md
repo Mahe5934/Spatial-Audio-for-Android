@@ -40,34 +40,30 @@ toggle. On ROMs without the toggle, `settings put secure spatial_audio_enabled 1
 has no effect unless the framework's routing says the speaker/headset is
 available.
 
-## WebUI switch (KernelSU-Next)
+## WebUI (KernelSU-Next)
 
 Open the module in the KernelSU-Next manager and tap **WebUI** (globe icon). The
-switch adds or removes the two effect entries from the module's own effects
-config; the stock partition is never touched.
-
-- **On** applies immediately: restart `audioserver` (1–5 s of audio
-  interruption), no reboot.
-- **Off** is saved now and applied by the next reboot. Removing the effect at
-  runtime leaves the framework reporting a spatializer level with no effect
-  behind it, and the OEM Settings Bluetooth device page calls
-  `Spatializer.getOutput()` unconditionally, which throws in that state and
-  crashes the page. After the reboot the framework is back to "no spatializer
-  supported" — the same state as a stock ROM without the module — and that page
-  works normally.
-
-Turn it **off** when your headset already does spatial audio (Galaxy Buds3 Pro
-"360 Audio", and similar). Two spatializers on one stream double-process it and
-sound worse.
-
-The status panel reports module health: whether the module is mounted, whether
-the effect is registered with `audioserver`, whether the framework is actually
-spatializing, whether head tracking is available, and a crash/error count from
-the logs. It also works headless:
+page reports module health: whether the module is mounted, whether the effect is
+registered with `audioserver`, whether the framework is actually spatializing,
+whether head tracking is available, and a crash/error count from the logs. It is
+read-only — same output on the shell:
 
 ```sh
-sh /data/adb/modules/spatial_audio_*/toggle.sh status|on|off|toggle
+sh /data/adb/modules/spatial_audio_*/status.sh
 ```
+
+There is no on/off switch in the module, because there is no safe way to do it:
+any runtime teardown of the effect releases the framework's `Spatializer` handle,
+and OEM Settings Bluetooth pages call `Spatializer.getOutput()` unconditionally,
+which throws in that state and crashes the page. A reboot-only off would be no
+better than disabling the module.
+
+Use the ROM's own switch instead: **Settings → Bluetooth → your headphones →
+Spatial audio**. It is live (no reboot), per device, persists across reboots, and
+it exists only because this module registers the effect. Turn it off when the
+headset already does spatial audio (Galaxy Buds3 Pro "360 Audio", and similar):
+two spatializers on one stream double-process it and sound worse. For a full off,
+disable the module in the manager and reboot.
 
 Head tracking is a **headset hardware** feature: Android only enables it when the
 headset exposes an `android.sensor.head_tracker` dynamic sensor tied to its
@@ -141,7 +137,7 @@ the module directory is changed.
 ```
 customize.sh              installer: guards, blob copy, config patching, labels
 system.prop               props applied by the manager at boot
-toggle.sh                 WebUI switch + health report (config edit, reboot to apply off)
+status.sh                 WebUI + shell health report (read-only)
 webroot/                  WebUI page served by the KernelSU-Next manager
 lib/common.sh             installer helpers, HAL detection, AELI probe, labels
 lib/effects.sh            config discovery + idempotent effects XML patch
@@ -162,7 +158,7 @@ python tools/fetch_blobs.py --check   # verify pinned (patched) blobs
 bash tests/test_patch.sh              # XML patch self-check
 bash tests/test_install.sh            # installer matrix self-check
 bash tests/test_blob.sh               # blob symbol-patch self-check
-bash tests/test_toggle.sh             # WebUI status/health self-check
+bash tests/test_status.sh             # WebUI status/health self-check
 bash build.sh                         # dist/spatial_audio_{aidl,non-aidl}.zip
 ```
 

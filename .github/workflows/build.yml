@@ -14,14 +14,14 @@ jobs:
       - name: shellcheck
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck
-          shellcheck -S warning customize.sh lib/*.sh build.sh tests/*.sh toggle.sh
+          shellcheck -S warning customize.sh lib/*.sh build.sh tests/*.sh status.sh
 
       - name: tests
         run: |
           bash tests/test_patch.sh
           bash tests/test_install.sh
           bash tests/test_blob.sh
-          bash tests/test_toggle.sh
+          bash tests/test_status.sh
 
       - name: verify blobs
         run: python3 tools/fetch_blobs.py --check

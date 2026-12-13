@@ -39,8 +39,8 @@ patch_effects_xml "$work/patched.xml"
   exit 1
 }
 
-# WebUI toggle: off strips only the two added entries and keeps the OEM ones;
-# a second off is byte-identical; on restores them exactly once.
+# Unpatch removes only the two entries this module adds and keeps the OEM ones;
+# a second unpatch is byte-identical; patch restores them exactly once.
 unpatch_effects_xml "$work/patched.xml"
 grep -qF 'libspatialaudio.so' "$work/patched.xml" && {
   echo "unpatch left the spatializer library" >&2

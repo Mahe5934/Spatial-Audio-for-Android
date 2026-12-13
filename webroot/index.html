@@ -18,15 +18,6 @@
   .row { display:flex; align-items:center; justify-content:space-between; gap:16px; }
   .title { font-weight:600; }
   .note { color:var(--muted); font-size:13px; }
-  .sw { position:relative; flex:none; width:56px; height:32px; border:0;
-        border-radius:16px; background:#3a3d45; cursor:pointer;
-        transition:background .2s; }
-  .sw::after { content:""; position:absolute; top:4px; left:4px; width:24px;
-               height:24px; border-radius:50%; background:#fff;
-               transition:left .2s; }
-  .sw[aria-checked="true"] { background:var(--accent); }
-  .sw[aria-checked="true"]::after { left:28px; }
-  .sw:disabled { opacity:.45; cursor:default; }
   .kv { display:flex; justify-content:space-between; padding:7px 0;
         border-top:1px solid #24262c; font-size:14px; }
   .kv:first-child { border-top:0; }
@@ -34,28 +25,19 @@
   .btn { margin-top:12px; background:#262932; color:#dfe3ea;
          border:1px solid #343843; border-radius:10px; padding:8px 12px;
          font:inherit; font-size:13px; cursor:pointer; }
-  .btn.primary { background:#243456; border-color:#33518c; color:#dfe8ff; }
-  .hide { display:none; }
 </style>
 </head>
 <body>
   <h1>Spatial Audio</h1>
-  <div class="sub">Phone spatializer · module control</div>
+  <div class="sub">Phone spatializer · module status</div>
 
   <div class="card">
     <div class="row">
       <div>
-        <div class="title">Phone spatializer</div>
-        <div class="note" id="state">reading…</div>
+        <div class="title" id="headline">reading…</div>
+        <div class="note" id="state">&nbsp;</div>
       </div>
-      <button class="sw" id="sw" role="switch" aria-checked="false"
-              aria-label="Phone spatializer"></button>
-    </div>
-    <div id="rebootRow" class="hide">
-      <button class="btn primary" id="reboot">Reboot to apply</button>
-      <div class="note" style="margin-top:8px">Kept on until reboot: turning the
-        effect off while audio is running breaks Settings' Bluetooth device page
-        on some OEM ROMs.</div>
+      <div class="title" id="health">—</div>
     </div>
   </div>
 
@@ -64,28 +46,33 @@
     <div class="kv"><span>Effect</span><span id="effect">—</span></div>
     <div class="kv"><span>Framework</span><span id="enabled">—</span></div>
     <div class="kv"><span>Head tracking</span><span id="head">—</span></div>
-    <div class="kv"><span>Health</span><span id="health">—</span></div>
     <div class="kv"><span>Crash log entries</span><span id="crashes">—</span></div>
     <button class="btn" id="refresh">Refresh status</button>
   </div>
 
   <div class="card note">
-    Turn this off when a headset does its own spatial audio, so the sound is not
-    processed twice. Head tracking always comes from the headset's own hardware;
-    this module only adds the phone effect.
+    This page only reports. The phone spatializer is switched per output device
+    in <b>Settings → Bluetooth → your headphones → Spatial audio</b>; that switch
+    is live and the setting persists. Turning the effect off from here at runtime
+    would crash some OEM Settings pages, so the module does not do it.
   </div>
 
   <div class="card note">
-    Tested on a Nothing Phone (2) with Android 16 only. It may work on other
-    devices, but that is untested and not guaranteed.
+    Head tracking comes from the headphones, not from the phone. If the headset
+    has no head tracker sensor, spatial audio still works; head tracking stays
+    unavailable.
+  </div>
+
+  <div class="card note">
+    Tested on a Nothing Phone (2) with Android 16 only. Other devices and ROMs
+    are untested and not guaranteed.
   </div>
 
 <script>
   var ksu = window.ksu;
   var $ = function (id) { return document.getElementById(id); };
-  var busy = false;
   // One module of this project is installed per device.
-  var BASE = "sh /data/adb/modules/spatial_audio_*/toggle.sh";
+  var BASE = "sh /data/adb/modules/spatial_audio_*/status.sh";
 
   // KernelSU-Next WebUI: ksu.exec(command, options, callbackName) and the
   // manager calls window[callbackName](errno, stdout, stderr).
@@ -119,24 +106,21 @@
 
   var HEALTH = {
     working: ["Working", "ok"],
-    idle: ["Loaded, not engaged", "warn"],
-    pending_reboot: ["Off after reboot", "warn"],
-    disabled: ["Off", ""],
+    idle: ["Loaded, not spatializing", "warn"],
     not_mounted: ["Module not mounted", "bad"],
-    not_loaded: ["Effect failed to load", "bad"],
+    not_loaded: ["Effect not loaded", "bad"],
     crashed: ["Crash detected", "bad"]
   };
 
   function paint(s) {
-    var on = s.config === "on";
-    $("sw").setAttribute("aria-checked", on ? "true" : "false");
-    $("sw").disabled = false;
+    var h = HEALTH[s.health] || ["Unknown", "warn"];
+    set($("health"), h[0], h[1]);
 
     set($("mounted"), s.mounted === "yes" ? "Mounted" : "Not mounted",
         s.mounted === "yes" ? "ok" : "bad");
     set($("effect"),
-        s.effect === "loaded" ? "Loaded" : on ? "Missing" : "Removed",
-        s.effect === "loaded" ? "ok" : on ? "bad" : "");
+        s.effect === "loaded" ? "Loaded" : "Missing",
+        s.effect === "loaded" ? "ok" : "bad");
     set($("enabled"),
         s.enabled === "true" ? "Spatializing" :
         s.enabled === "false" ? "Not spatializing" : "Unknown",
@@ -145,24 +129,21 @@
         s.headtracker === "available" ? "Available" :
         s.headtracker === "unavailable" ? "Not present" : "Unknown",
         s.headtracker === "available" ? "ok" : "warn");
-
-    var h = HEALTH[s.health] || ["Unknown", "warn"];
-    set($("health"), h[0], h[1]);
     set($("crashes"), (s.crashes || "0") + (s.errors && s.errors !== "0"
         ? " (+" + s.errors + " load errors)" : ""),
         (s.crashes || "0") === "0" ? "ok" : "bad");
 
-    $("rebootRow").className = s.health === "pending_reboot" ? "" : "hide";
-    $("state").textContent = on
-      ? (s.enabled === "true" ? "On — the phone is spatializing"
-                              : "On — waiting for a spatializable output")
-      : "Off — the phone effect is removed"
-        + (s.health === "pending_reboot" ? ", applies after reboot" : "");
+    $("headline").textContent = h[0];
+    $("state").textContent = s.enabled === "true"
+      ? "The phone is spatializing the routed output"
+      : "The effect is loaded but not spatializing — turn it on per device in "
+        + "Settings, or there is no compatible output right now";
   }
 
   function unavailable() {
-    $("state").textContent = "Open this page from the KernelSU-Next manager";
-    $("sw").disabled = true;
+    $("headline").textContent = "Open this page from the KernelSU-Next manager";
+    $("state").textContent = "Status unavailable";
+    $("health").textContent = "—";
     $("mounted").textContent = "Unknown";
   }
 
@@ -174,37 +155,9 @@
     });
   }
 
-  function done(errno, out, err) {
-    busy = false;
-    if (errno !== 0) {
-      $("sw").disabled = false;
-      if (ksu.toast) ksu.toast("Toggle failed");
-      if (err) console.log(err);
-      $("state").textContent = "Toggle failed — see the manager log";
-      return;
-    }
-    var s = parse(out);
-    paint(s);
-    if (ksu.toast) ksu.toast(s.health === "pending_reboot"
-      ? "Off after reboot" : s.config === "on" ? "Spatial audio on" : "Spatial audio off");
-  }
-
-  $("sw").addEventListener("click", function () {
-    if (busy || !ksu) return;
-    busy = true;
-    $("sw").disabled = true;
-    var turnOn = $("sw").getAttribute("aria-checked") !== "true";
-    $("state").textContent = turnOn ? "Restarting audioserver…" : "Saving…";
-    run(BASE + (turnOn ? " on" : " off"), done);
-  });
-
   $("refresh").addEventListener("click", refresh);
-  $("reboot").addEventListener("click", function () {
-    if (ksu.toast) ksu.toast("Rebooting");
-    run("svc power reboot", function () {});
-  });
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && !busy) refresh();
+    if (!document.hidden) refresh();
   });
 
   refresh();

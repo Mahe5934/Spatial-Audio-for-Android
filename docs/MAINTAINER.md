@@ -58,21 +58,19 @@ ls /vendor/bin/hw | grep -i audio        # AIDL service binary?
 ls /vendor/lib64/soundfx | head          # legacy AELI libs, or *aidl.so?
 ```
 
-WebUI switch:
+Status/health (read-only; the module has no on/off switch by design, see
+`docs/DESIGN.md` "Why there is no module-level switch"):
 
 ```sh
 M=/data/adb/modules/spatial_audio_aidl
-sh $M/toggle.sh status        # config/mounted/effect/enabled/state/level/crashes/health
-sh $M/toggle.sh on            # live: restart audioserver, wait for isSpatializerEnabled
-sh $M/toggle.sh off           # saved now, applied by the next reboot
-sh $M/toggle.sh status        # after reboot: effect=missing state=1 level=0 health=disabled
-ls -Z $(find $M/vendor $M/system/vendor -name 'audio_effects*.xml' | head -1)
-                              # must stay vendor_configs_file after a toggle
+sh $M/status.sh               # mounted/effect/enabled/state/level/crashes/health
+dumpsys audio | sed -n '/Spatial audio:/,/Loudness alignment/p'
 logcat -b crash -d            # must not contain "Can't get output without a spatializer"
 ```
 
-Off needs the reboot on purpose: see "WebUI on/off" in `docs/DESIGN.md`. While the
-config is off but the effect is still loaded, `health=pending_reboot`.
+Turn the phone spatializer off with the ROM's own switch under
+**Settings → Bluetooth → device → Spatial audio** (live, persists); disable the
+module for a full off.
 
 Head tracking is a hardware feature, not a config one. Confirm with:
 

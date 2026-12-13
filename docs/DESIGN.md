@@ -116,52 +116,60 @@ module's `system/vendor/etc` (`vendor_configs_file`) and
 survives reboots and updates. This is the same label the stock vendor tree has;
 nothing else is granted, so no policy was widened.
 
-## WebUI on/off
+## WebUI: status only
 
-`webroot/index.html` is one WebUI-Next page (`ksu.exec`, `ksu.toast`). The switch
-runs `toggle.sh on|off`, which rewrites each installed `audio_effects*.xml` in
-the module overlay in place: `on` calls `patch_effects_xml`, `off` calls
-`unpatch_effects_xml`. Only the two elements this module adds are removed; OEM
-effects stay. The file is rewritten with `cat > file`, not `mv`, so the inode
-keeps its `vendor_configs_file` label. The stock partition is never modified.
+`webroot/index.html` is one WebUI-Next page (`ksu.exec`) that runs `status.sh`
+and paints the result. It has no on/off switch, on purpose.
 
-`on` is applied live: `setprop ctl.restart audioserver`, wait for a new pid, poll
-`dumpsys audio` until `isSpatializerEnabled:true`. `off` is applied by the next
-boot, and the page says so.
+### Why there is no module-level switch
 
-Why `off` cannot be live: `android.media.Spatializer.getOutput()` throws
-`IllegalStateException` whenever `SpatializerHelper` is not in an available state
-with a live effect handle. Reproduced here with `logcat -b crash`:
-`Can't get output without a spatializer` from
-`SpatializerHelper.getOutput → AudioService.getSpatializerOutput →
+`android.media.Spatializer.getOutput()` throws `IllegalStateException` whenever
+`SpatializerHelper` is not in an available state with a live effect handle.
+Reproduced here with `logcat -b crash`: `Can't get output without a spatializer`
+from `SpatializerHelper.getOutput → AudioService.getSpatializerOutput →
 Spatializer.setOnSpatializerOutputChangedListener →
 <OEM>.settings.bluetooth.<...>.onResume`. The OEM Bluetooth device page registers
-that listener unconditionally. Any runtime teardown lands in that state
-(`setSpatializerEnabledInt(false)` releases the handle, so `getOutput()` throws
-"null Spatializer"; dropping the effect from the config at runtime leaves the
-framework's level stale). Let the framework start without the effect and it
-settles on `STATE_NOT_SUPPORTED` with `mCapableSpatLevel:0`; the OEM page then
-skips the spatial audio preference entirely, which is exactly the stock ROM
-behaviour. Verified on the test device: device page opens, no crash, no Spatial
-audio row.
+that listener unconditionally.
 
-Considered and rejected: the per-device flag in
-`Settings.Secure.audio_device_inventory` (its `saEnabled` field selects
-`STATE_DISABLED_AVAILABLE`, effect still loaded — crash-safe, but only read at
-`AudioService` init, so it is not a live toggle either, and rewriting a user
-setting for a cosmetic state change is worse than one reboot).
+Every way a module can turn the effect off at runtime lands in that state:
 
-Why a switch at all: with headsets that do their own spatial audio (Galaxy Buds3
-Pro 360 Audio and similar) the phone's HRTF is a second processing stage and
-makes the result worse. With it off the stream reaches the headset untouched.
+- `setSpatializerEnabledInt(false)` / the framework feature flag releases the
+  handle, so `mSpat == null` and `getOutput()` throws "null Spatializer".
+- Removing the effect from the config at runtime leaves the framework's level
+  stale behind a released handle.
+- Dropping the `immersive_out` route makes the framework report the output as
+  unavailable with no effect behind it.
+
+A previous version shipped that live switch (v0.4.0) and it crashed the device
+page; v0.4.1 made `off` reboot-only, which is no better than disabling the
+module. Both are gone in 0.4.2.
+
+The per-device flag in `Settings.Secure.audio_device_inventory` (`saEnabled`)
+does select the crash-safe `STATE_DISABLED_AVAILABLE` with the effect still
+loaded, but it is read only at `AudioService` init, so it is not live either.
+
+### What to do instead
+
+The ROM's own per-device switch is the live one, and it only exists because this
+module registers the effect. Measured on the test device: tapping
+**Settings → Bluetooth → headphones → Spatial audio** gives
+`isSpatializerEnabled:false`, `mState:6`, `mCapableSpatLevel:1` (effect still
+loaded) within a second, no crash, and it writes the device's
+`audio_device_inventory` entry, so it persists across reboots. Tapping it back
+returns `mState:5` immediately. For a full off, disable the module in the manager
+and reboot.
+
+With headsets that do their own spatial audio (Galaxy Buds3 Pro 360 Audio and
+similar) that switch is the right thing to use: the phone's HRTF is a second
+processing stage and makes the result worse.
 
 ## Health report
 
-`toggle.sh status` prints `key=value` lines the page parses: `config`, `mounted`,
-`effect`, `enabled`, `state`, `level`, `headtracker`, `crashes`, `errors`,
-`health`. `health` is one of `working`, `idle` (loaded, framework not
-spatializing), `pending_reboot` (off saved), `disabled`, `not_mounted`,
-`not_loaded`, `crashed`.
+`status.sh status` prints `key=value` lines the page parses: `mounted`, `effect`,
+`enabled`, `state`, `level`, `headtracker`, `crashes`, `errors`, `health`.
+`health` is one of `working`, `idle` (loaded, framework not spatializing),
+`not_mounted`, `not_loaded`, `crashed` (a matching crash is in the crash buffer,
+which clears on reboot).
 
 Effect detection uses the effect descriptor (`Multichannel Spatializer` in the
 policy effect list), not the word "spatializer": the policy keeps its
@@ -207,9 +215,6 @@ disabling it) restores the stock config on the next boot.
   None of the tested headsets expose one, so head tracking stays `DISABLED`; the
   WebUI reports it honestly instead of pretending.
 - 32-bit devices are unsupported: the dumped library is aarch64 only.
-- Installing or updating the module re-runs `customize.sh`, which patches the
-  effects config, so an update turns the effect back on. Nothing is lost (the
-  switch works as before), but a user who left it off has to switch it off again.
 - Configs under `/odm/etc` are patched through `system/odm`, which not every
   manager mounts; the installer warns when it happens.
 - ROMs whose effect HAL is AIDL-only cannot load this blob. AIDL effect

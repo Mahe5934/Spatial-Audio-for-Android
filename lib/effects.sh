@@ -54,8 +54,7 @@ patch_effects_xml() {
 }
 
 # Remove the entries added by patch_effects_xml. Idempotent. The file is
-# rewritten in place so the inode keeps its vendor_configs_file label (the
-# WebUI toggle relies on that: no reboot, no re-chcon).
+# rewritten in place so the inode keeps its vendor_configs_file label.
 unpatch_effects_xml() {
   _file=$1
   grep -qF 'libspatialaudio.so' "$_file" || return 0

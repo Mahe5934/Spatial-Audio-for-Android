@@ -50,6 +50,8 @@ install_policy_config "$MODPATH"
 fix_labels "$MODPATH"
 
 rm -rf "$MODPATH/blobs"
+# Left behind by 0.4.x updates; it could still rewrite the effects config.
+rm -f "$MODPATH/toggle.sh"
 log "Installed ${FLAVOR_NAME} package, $EFFECTS_PATCHED config(s) patched, policy patch: $POLICY_PATCHED."
 
 # customize.sh is sourced by the installer, so strict mode must not leak: the
