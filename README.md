@@ -40,6 +40,24 @@ toggle. On ROMs without the toggle, `settings put secure spatial_audio_enabled 1
 has no effect unless the framework's routing says the speaker/headset is
 available.
 
+## WebUI switch (KernelSU-Next)
+
+Open the module in the KernelSU-Next manager and tap **WebUI** (globe icon). The
+switch turns the **phone's** spatializer on or off live: it adds or removes the
+two effect entries from the module's own effects config and restarts
+`audioserver` (roughly 1–5 s of audio interruption, no reboot). The stock
+partition is never touched.
+
+Turn it **off** when using earbuds that already do spatial audio (Galaxy Buds3
+Pro "360 Audio", and similar). Two spatializers on one stream double-process it
+and sound worse. The status panel also shows whether head tracking is available.
+
+Head tracking is a **headset hardware** feature: Android only enables it when the
+headset exposes an `android.sensor.head_tracker` dynamic sensor tied to its
+Bluetooth address. This phone has no such sensor, so no module, property or
+policy change can add head tracking to an earbud. Use the buds' own 360 Audio for
+head tracking.
+
 ## How it works
 
 Everything that touches the system happens at install time, where `/vendor` et
@@ -99,6 +117,8 @@ the module directory is changed.
 ```
 customize.sh              installer: guards, blob copy, config patching, labels
 system.prop               props applied by the manager at boot
+toggle.sh                 WebUI switch: edit effects config + restart audioserver
+webroot/                  WebUI page served by the KernelSU-Next manager
 lib/common.sh             installer helpers, HAL detection, AELI probe, labels
 lib/effects.sh            config discovery + idempotent effects XML patch
 lib/policy.sh             config discovery + idempotent spatializer output

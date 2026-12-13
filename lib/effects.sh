@@ -53,6 +53,18 @@ patch_effects_xml() {
   cat "$_tmp" > "$_file" && rm -f "$_tmp"
 }
 
+# Remove the entries added by patch_effects_xml. Idempotent. The file is
+# rewritten in place so the inode keeps its vendor_configs_file label (the
+# WebUI toggle relies on that: no reboot, no re-chcon).
+unpatch_effects_xml() {
+  _file=$1
+  grep -qF 'libspatialaudio.so' "$_file" || return 0
+  _tmp="$_file.unpatch.$$"
+  grep -vF '<library name="spatializer"' "$_file" |
+    grep -vF '<effect name="spatializer"' > "$_tmp" || { rm -f "$_tmp"; return 1; }
+  cat "$_tmp" > "$_file" && rm -f "$_tmp"
+}
+
 # Copy and patch the effects configs that exist on the device into $1/system.
 # Only files that are really there are patched: creating an effects config the
 # ROM does not ship would shadow nothing and could be picked up later by a HAL

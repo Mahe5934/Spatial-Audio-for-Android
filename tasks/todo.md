@@ -62,6 +62,29 @@
 - [x] Re-flashed 0.3.3, rebooted, verified: effect loaded, `immersive_out`
       output live, `isSpatializerEnabled:true`, `mState:5`, binaural+transaural.
 
+## v0.4 — WebUI on/off switch (done, validated on device)
+
+Verified on device first: removing the two spatializer lines from the installed
+`audio_effects.xml` and running `setprop ctl.restart audioserver` flips
+`isSpatializerEnabled` to `false`; restoring them flips it back to `true`
+(no reboot). The file lives in the module's `vendor/` partition mount
+(`system/vendor` is a symlink), and an in-place rewrite (`cat > file`) keeps
+its `vendor_configs_file` inode label.
+
+- [x] `toggle.sh` at module root: `status|on|off|toggle`, reusing `lib/effects.sh`
+      (`patch_effects_xml` / new `unpatch_effects_xml`), then
+      `setprop ctl.restart audioserver` and polling `dumpsys audio` until the
+      framework's state matches.
+- [x] `webroot/index.html`: switch for the phone spatializer, plus effect /
+      framework / head-tracker status and the "buds do their own 360 Audio"
+      note. Uses `ksu.exec(cmd, "{}", callback)` and the module path glob, so it
+      does not depend on `moduleInfo`.
+- [x] `build.sh`: ships `webroot/` and `toggle.sh` in both zips.
+- [x] `tests/test_patch.sh`: unpatch + on/off idempotency.
+- [x] Docs: README (WebUI section), `docs/DESIGN.md` (why live toggle, why
+      head tracking is not fixable), `docs/MAINTAINER.md` (validation).
+- [x] Version 0.4.0 / 9; device test both directions, incl. after reboot.
+
 ## Not done / open
 
 - [ ] AIDL-ABI spatializer for pure-AIDL ROMs. Not buildable out of tree (see

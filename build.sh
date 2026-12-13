@@ -3,8 +3,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")" && pwd)
-VERSION=0.3.3
-VERSIONCODE=8
+VERSION=0.4.0
+VERSIONCODE=9
 DIST="$ROOT/dist"
 
 PY=$(command -v python3 || command -v python) || { echo "python is required to build the zips" >&2; exit 1; }
@@ -18,9 +18,10 @@ build_flavor() {
   flavor=$1
   stage="$DIST/$flavor"
   mkdir -p "$stage/blobs"
-  cp "$ROOT/customize.sh" "$ROOT/system.prop" "$stage/"
+  cp "$ROOT/customize.sh" "$ROOT/system.prop" "$ROOT/toggle.sh" "$stage/"
   cp "$ROOT/flavors/$flavor/flavor.conf" "$stage/"
   cp -R "$ROOT/lib" "$stage/lib"
+  cp -R "$ROOT/webroot" "$stage/webroot"
   cp -R "$ROOT/blobs/$flavor/." "$stage/blobs/"
   cp -R "$ROOT/blobs/common/." "$stage/blobs/"
 
@@ -35,7 +36,7 @@ build_flavor() {
       "$ROOT/module.prop.in" > "$stage/module.prop"
 
   ( cd "$stage" && "$PY" -m zipfile -c "$DIST/spatial_audio_$flavor.zip" \
-      customize.sh flavor.conf lib blobs module.prop system.prop )
+      customize.sh flavor.conf lib blobs module.prop system.prop toggle.sh webroot )
   rm -rf "$stage"
 }
 

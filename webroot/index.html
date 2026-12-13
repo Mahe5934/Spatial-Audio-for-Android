@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Spatial Audio</title>
+<style>
+  :root { color-scheme: dark; --bg:#121316; --card:#1b1d22; --line:#2a2d34;
+          --text:#e7e9ee; --muted:#9aa0aa; --accent:#4c8dff; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; max-width:560px; margin-inline:auto;
+         font:16px/1.45 system-ui, -apple-system, sans-serif;
+         background:var(--bg); color:var(--text); }
+  h1 { font-size:20px; margin:0 0 2px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--line);
+          border-radius:14px; padding:16px; margin-bottom:14px; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+  .title { font-weight:600; }
+  .note { color:var(--muted); font-size:13px; }
+  .sw { position:relative; flex:none; width:56px; height:32px; border:0;
+        border-radius:16px; background:#3a3d45; cursor:pointer;
+        transition:background .2s; }
+  .sw::after { content:""; position:absolute; top:4px; left:4px; width:24px;
+               height:24px; border-radius:50%; background:#fff;
+               transition:left .2s; }
+  .sw[aria-checked="true"] { background:var(--accent); }
+  .sw[aria-checked="true"]::after { left:28px; }
+  .sw:disabled { opacity:.45; cursor:default; }
+  .kv { display:flex; justify-content:space-between; padding:7px 0;
+        border-top:1px solid #24262c; font-size:14px; }
+  .kv:first-child { border-top:0; }
+  .ok { color:#5ad27a; } .bad { color:#ff8a8a; } .warn { color:#ffc45e; }
+  .ref { margin-top:12px; background:#262932; color:#dfe3ea;
+         border:1px solid #343843; border-radius:10px; padding:8px 12px;
+         font:inherit; font-size:13px; }
+</style>
+</head>
+<body>
+  <h1>Spatial Audio</h1>
+  <div class="sub" id="where">Phone spatializer</div>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <div class="title">Phone spatializer</div>
+        <div class="note" id="state">reading…</div>
+      </div>
+      <button class="sw" id="sw" role="switch" aria-checked="false"
+              aria-label="Phone spatializer"></button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="kv"><span>Effect registered</span><span id="effect">—</span></div>
+    <div class="kv"><span>Framework</span><span id="enabled">—</span></div>
+    <div class="kv"><span>Head tracking</span><span id="head">—</span></div>
+    <button class="ref" id="refresh">Refresh</button>
+  </div>
+
+  <div class="card note">
+    This is the phone's own spatializer. With Galaxy Buds3 Pro (or any buds that
+    have their own spatial audio), turn it <b>off</b> and use the buds' 360
+    Audio instead. Running both spatializes the audio twice, and head tracking
+    can only ever come from the headset's own hardware.
+  </div>
+
+<script>
+  var ksu = window.ksu;
+  var $ = function (id) { return document.getElementById(id); };
+  var busy = false;
+  // One module of this project is installed per device, so the glob resolves to
+  // its toggle.sh without asking the manager for a module directory.
+  var TOGGLE = "sh /data/adb/modules/spatial_audio_*/toggle.sh";
+
+  // KernelSU-Next WebUI: ksu.exec(command, options, callbackName) and the
+  // manager calls window[callbackName](errno, stdout, stderr).
+  function run(arg, cb) {
+    var name = "_spatial_cb_" + Date.now() + "_" + Math.floor(Math.random() * 1e4);
+    window[name] = function (errno, out, err) {
+      delete window[name];
+      cb(errno, out || "", err || "");
+    };
+    try {
+      ksu.exec(TOGGLE + " " + arg, "{}", name);
+    } catch (e) {
+      delete window[name];
+      cb(1, "", String(e));
+    }
+  }
+
+  function parse(out) {
+    var o = {};
+    (out || "").split(/\r?\n/).forEach(function (line) {
+      var i = line.indexOf("=");
+      if (i > 0) o[line.slice(0, i)] = line.slice(i + 1);
+    });
+    return o;
+  }
+
+  function label(el, text, cls) {
+    el.textContent = text;
+    el.className = cls || "";
+  }
+
+  function paint(s) {
+    var on = s.effect === "on";
+    $("sw").setAttribute("aria-checked", on ? "true" : "false");
+    label($("effect"), on ? "Yes" : "No", on ? "ok" : "bad");
+    label($("enabled"),
+          s.enabled === "enabled" ? "Spatializing" :
+          s.enabled === "disabled" ? "Off" : "Unknown",
+          s.enabled === "enabled" ? "ok" : "bad");
+    label($("head"),
+          s.headtracker === "available" ? "Available" :
+          s.headtracker === "unavailable" ? "Hardware not present" : "Unknown",
+          s.headtracker === "available" ? "ok" : "warn");
+    $("state").textContent = on
+      ? "Enabled — the phone is spatializing"
+      : "Disabled — the headset does it";
+  }
+
+  function unavailable() {
+    $("state").textContent = "Open this page from the KernelSU-Next manager";
+    $("sw").disabled = true;
+    $("where").textContent = "Phone spatializer · module not found";
+  }
+
+  function refresh() {
+    if (!ksu) return unavailable();
+    run("status", function (errno, out) {
+      if (errno !== 0) return unavailable();
+      paint(parse(out));
+    });
+  }
+
+  function done(errno, out, err) {
+    busy = false;
+    $("sw").disabled = false;
+    if (errno !== 0) {
+      if (ksu.toast) ksu.toast("Toggle failed");
+      if (err) console.log(err);
+      $("state").textContent = "Toggle failed — see the manager log";
+      return;
+    }
+    paint(parse(out));
+    if (ksu.toast) ksu.toast(parse(out).effect === "on"
+      ? "Phone spatializer on" : "Phone spatializer off");
+  }
+
+  $("sw").addEventListener("click", function () {
+    if (busy || !ksu) return;
+    busy = true;
+    $("sw").disabled = true;
+    var turnOn = $("sw").getAttribute("aria-checked") !== "true";
+    $("state").textContent = "Restarting audioserver…";
+    run(turnOn ? "on" : "off", done);
+  });
+
+  $("refresh").addEventListener("click", refresh);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && !busy) refresh();
+  });
+
+  refresh();
+</script>
+</body>
+</html>

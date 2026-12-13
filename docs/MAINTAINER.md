@@ -58,6 +58,24 @@ ls /vendor/bin/hw | grep -i audio        # AIDL service binary?
 ls /vendor/lib64/soundfx | head          # legacy AELI libs, or *aidl.so?
 ```
 
+WebUI switch (live, no reboot):
+
+```sh
+M=/data/adb/modules/spatial_audio_aidl
+sh $M/toggle.sh status        # effect=on enabled=enabled headtracker=unavailable
+sh $M/toggle.sh off           # effect=off enabled=disabled
+sh $M/toggle.sh on            # effect=on  enabled=enabled
+ls -Z $(find $M/vendor $M/system/vendor -name 'audio_effects*.xml' | head -1)
+                              # must stay vendor_configs_file after a toggle
+```
+
+Head tracking is a hardware feature, not a config one. Confirm with:
+
+```sh
+dumpsys sensorservice | grep -i head_tracker   # empty = no TYPE_HEAD_TRACKER (37)
+dumpsys audio | grep 'headtracker available'   # false on phones with no tracker
+```
+
 If the effect loads but apps still do not spatialize, check that the policy
 copy in the module is the one the framework reads (SKU directory first) and
 look for `EffectsFactoryConfigLoader`/`DecibelSpatializer` in `logcat`. A
@@ -69,7 +87,7 @@ blob reports binaural only and the speaker is rejected by the framework.
 ## Release
 
 ```sh
-git tag v0.3.0 && git push origin v0.3.0
+git tag v0.4.0 && git push origin v0.4.0
 ```
 
 The workflow builds both zips, uploads them as release assets with stable names

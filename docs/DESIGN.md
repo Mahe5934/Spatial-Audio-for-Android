@@ -116,6 +116,32 @@ module's `system/vendor/etc` (`vendor_configs_file`) and
 survives reboots and updates. This is the same label the stock vendor tree has;
 nothing else is granted, so no policy was widened.
 
+## WebUI on/off
+
+`webroot/index.html` is one WebUI-Next page (`ksu.exec`, `ksu.toast`,
+`ksu.moduleInfo`). The switch runs `toggle.sh on|off`:
+
+1. Rewrite each installed `audio_effects*.xml` in the module overlay in place:
+   `on` calls `patch_effects_xml`, `off` calls `unpatch_effects_xml`. Only the
+   two elements this module adds are removed; OEM effects stay.
+2. `setprop ctl.restart audioserver`, wait for a new pid, then poll the policy
+   dump until its `Spatializer` block appears (on) or disappears (off).
+3. Print `effect` / `enabled` / `headtracker` lines; the page parses them.
+
+The file is rewritten with `cat > file`, not `mv`, so the inode keeps its
+`vendor_configs_file` label. The stock partition is never modified.
+
+Why a switch: with earbuds that do their own spatial audio (Galaxy Buds3 Pro
+360 Audio and similar) the phone's HRTF is a second processing stage and makes
+the result worse. With it off the stream reaches the buds untouched and their
+own spatialization and head tracking are the only active ones.
+
+Head tracking cannot be provided by this module. `SpatializerHelper` enables it
+only when `SensorManager.getDynamicSensorList(TYPE_HEAD_TRACKER)` contains a
+sensor whose UUID matches the Bluetooth device (or a standalone tracker UUID).
+This phone has no such sensor, and the Buds3 Pro do not expose one, so
+`mActualHeadTrackingMode` stays `DISABLED` regardless of what is installed.
+
 ## Removing the module
 
 The installer never edits the real partition, so deleting the module (or
@@ -142,6 +168,9 @@ disabling it) restores the stock config on the next boot.
   NoMount: the effect loads, the policy exposes `immersive_out`, and the
   framework reports `isSpatializerEnabled:true`. Other OEM policies are only
   covered by the fixture tests.
+- Head tracking needs a `TYPE_HEAD_TRACKER` dynamic sensor from the headset.
+  This phone has none and earbuds in A2DP mode do not expose one, so head
+  tracking stays `DISABLED`; the WebUI reports it honestly instead of pretending.
 - 32-bit devices are unsupported: the dumped library is aarch64 only.
 - Configs under `/odm/etc` are patched through `system/odm`, which not every
   manager mounts; the installer warns when it happens.

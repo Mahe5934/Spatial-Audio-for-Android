@@ -39,6 +39,25 @@ patch_effects_xml "$work/patched.xml"
   exit 1
 }
 
+# WebUI toggle: off strips only the two added entries and keeps the OEM ones;
+# a second off is byte-identical; on restores them exactly once.
+unpatch_effects_xml "$work/patched.xml"
+grep -qF 'libspatialaudio.so' "$work/patched.xml" && {
+  echo "unpatch left the spatializer library" >&2
+  exit 1
+}
+grep -q '<library name="bundle" path="libbundlewrapper.so"/>' "$work/patched.xml"
+grep -q '<effect name="equalizer" library="bundle"' "$work/patched.xml"
+before=$(sha256sum "$work/patched.xml")
+unpatch_effects_xml "$work/patched.xml"
+[ "$before" = "$(sha256sum "$work/patched.xml")" ] || {
+  echo "unpatch is not idempotent" >&2
+  exit 1
+}
+patch_effects_xml "$work/patched.xml"
+[ "$(grep -c '<library name="spatializer"' "$work/patched.xml")" -eq 1 ]
+[ "$(grep -c '<effect name="spatializer"' "$work/patched.xml")" -eq 1 ]
+
 printf '<not_a_config/>\n' > "$work/bad.xml"
 before=$(sha256sum "$work/bad.xml")
 if patch_effects_xml "$work/bad.xml"; then

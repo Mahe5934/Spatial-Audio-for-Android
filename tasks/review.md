@@ -67,6 +67,24 @@ NoMount, stock policy without a spatializer output).
 - `dumpsys audio`: `mHasSpatializerEffect:true`, `isSpatializerEnabled:true`,
   `mState:5` (enabled+available), binaural/transaural supported.
 
+## v0.4.0 — WebUI switch (validated on the same phone)
+
+- `sh /data/adb/modules/spatial_audio_*/toggle.sh off` → `effect=off`,
+  `enabled=disabled`; `on` → `effect=on`, `enabled=enabled`. Both directions
+  confirmed twice after a clean reinstall + reboot, no reboot in between.
+- The effects config keeps `u:object_r:vendor_configs_file:s0` after toggling
+  (in-place rewrite, same inode) and audioserver comes back with a new pid.
+- Stock `/vendor/etc/.../audio_effects.xml` is not modified; only the module
+  overlay is edited, so removing the module cannot leave a broken stock config.
+- `webroot/index.html` uses the manager's real API signature
+  `ksu.exec(cmd, "{}", cb)` (verified against NoMount's shipped webroot, which
+  is the caller convention KernelSU-Next implements). Status is polled from
+  `dumpsys audio`, so the switch shows the framework's actual state.
+- Shell/interop checked: `bash -n`, `shellcheck -S warning`, `node --check` on
+  the page script, `tests/test_patch.sh` (incl. unpatch idempotency),
+  `test_install.sh`, `test_blob.sh`, and the zip's `toggle.sh`/`webroot`
+  hashes match the files installed on the device.
+
 ## Still open
 
 - Pure-AIDL effect HALs: no AIDL-ABI spatializer blob exists in the dumps we
