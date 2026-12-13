@@ -118,29 +118,62 @@ nothing else is granted, so no policy was widened.
 
 ## WebUI on/off
 
-`webroot/index.html` is one WebUI-Next page (`ksu.exec`, `ksu.toast`,
-`ksu.moduleInfo`). The switch runs `toggle.sh on|off`:
+`webroot/index.html` is one WebUI-Next page (`ksu.exec`, `ksu.toast`). The switch
+runs `toggle.sh on|off`, which rewrites each installed `audio_effects*.xml` in
+the module overlay in place: `on` calls `patch_effects_xml`, `off` calls
+`unpatch_effects_xml`. Only the two elements this module adds are removed; OEM
+effects stay. The file is rewritten with `cat > file`, not `mv`, so the inode
+keeps its `vendor_configs_file` label. The stock partition is never modified.
 
-1. Rewrite each installed `audio_effects*.xml` in the module overlay in place:
-   `on` calls `patch_effects_xml`, `off` calls `unpatch_effects_xml`. Only the
-   two elements this module adds are removed; OEM effects stay.
-2. `setprop ctl.restart audioserver`, wait for a new pid, then poll the policy
-   dump until its `Spatializer` block appears (on) or disappears (off).
-3. Print `effect` / `enabled` / `headtracker` lines; the page parses them.
+`on` is applied live: `setprop ctl.restart audioserver`, wait for a new pid, poll
+`dumpsys audio` until `isSpatializerEnabled:true`. `off` is applied by the next
+boot, and the page says so.
 
-The file is rewritten with `cat > file`, not `mv`, so the inode keeps its
-`vendor_configs_file` label. The stock partition is never modified.
+Why `off` cannot be live: `android.media.Spatializer.getOutput()` throws
+`IllegalStateException` whenever `SpatializerHelper` is not in an available state
+with a live effect handle. Reproduced here with `logcat -b crash`:
+`Can't get output without a spatializer` from
+`SpatializerHelper.getOutput → AudioService.getSpatializerOutput →
+Spatializer.setOnSpatializerOutputChangedListener →
+<OEM>.settings.bluetooth.<...>.onResume`. The OEM Bluetooth device page registers
+that listener unconditionally. Any runtime teardown lands in that state
+(`setSpatializerEnabledInt(false)` releases the handle, so `getOutput()` throws
+"null Spatializer"; dropping the effect from the config at runtime leaves the
+framework's level stale). Let the framework start without the effect and it
+settles on `STATE_NOT_SUPPORTED` with `mCapableSpatLevel:0`; the OEM page then
+skips the spatial audio preference entirely, which is exactly the stock ROM
+behaviour. Verified on the test device: device page opens, no crash, no Spatial
+audio row.
 
-Why a switch: with earbuds that do their own spatial audio (Galaxy Buds3 Pro
-360 Audio and similar) the phone's HRTF is a second processing stage and makes
-the result worse. With it off the stream reaches the buds untouched and their
-own spatialization and head tracking are the only active ones.
+Considered and rejected: the per-device flag in
+`Settings.Secure.audio_device_inventory` (its `saEnabled` field selects
+`STATE_DISABLED_AVAILABLE`, effect still loaded — crash-safe, but only read at
+`AudioService` init, so it is not a live toggle either, and rewriting a user
+setting for a cosmetic state change is worse than one reboot).
+
+Why a switch at all: with headsets that do their own spatial audio (Galaxy Buds3
+Pro 360 Audio and similar) the phone's HRTF is a second processing stage and
+makes the result worse. With it off the stream reaches the headset untouched.
+
+## Health report
+
+`toggle.sh status` prints `key=value` lines the page parses: `config`, `mounted`,
+`effect`, `enabled`, `state`, `level`, `headtracker`, `crashes`, `errors`,
+`health`. `health` is one of `working`, `idle` (loaded, framework not
+spatializing), `pending_reboot` (off saved), `disabled`, `not_mounted`,
+`not_loaded`, `crashed`.
+
+Effect detection uses the effect descriptor (`Multichannel Spatializer` in the
+policy effect list), not the word "spatializer": the policy keeps its
+`immersive_out` profile and the flinger keeps historical `SPATIALIZER` output
+thread lines, so a text match reports "loaded" when the effect is gone.
 
 Head tracking cannot be provided by this module. `SpatializerHelper` enables it
 only when `SensorManager.getDynamicSensorList(TYPE_HEAD_TRACKER)` contains a
 sensor whose UUID matches the Bluetooth device (or a standalone tracker UUID).
-This phone has no such sensor, and the Buds3 Pro do not expose one, so
-`mActualHeadTrackingMode` stays `DISABLED` regardless of what is installed.
+No headset this was tested with exposes one, so `mActualHeadTrackingMode` stays
+`DISABLED` regardless of what is installed; the page reports that instead of
+pretending.
 
 ## Removing the module
 
@@ -164,13 +197,15 @@ disabling it) restores the stock config on the next boot.
 
 ## Limits
 
-- Validated on a Nothing Phone (AIN065, Android 16, QSSI) with KernelSU-Next +
-  NoMount: the effect loads, the policy exposes `immersive_out`, and the
-  framework reports `isSpatializerEnabled:true`. Other OEM policies are only
-  covered by the fixture tests.
+- Validated on one device only: a Nothing Phone (2), Android 16, QSSI, KernelSU-Next
+  + NoMount. There, the effect loads, the policy exposes `immersive_out`, the
+  framework reports `isSpatializerEnabled:true`, and both WebUI states leave the
+  OEM Bluetooth device page working. Nothing is verified on other ROMs, other
+  managers or other audio HALs; the config discovery is device-generic, but that
+  is a design goal, not a tested claim.
 - Head tracking needs a `TYPE_HEAD_TRACKER` dynamic sensor from the headset.
-  This phone has none and earbuds in A2DP mode do not expose one, so head
-  tracking stays `DISABLED`; the WebUI reports it honestly instead of pretending.
+  None of the tested headsets expose one, so head tracking stays `DISABLED`; the
+  WebUI reports it honestly instead of pretending.
 - 32-bit devices are unsupported: the dumped library is aarch64 only.
 - Configs under `/odm/etc` are patched through `system/odm`, which not every
   manager mounts; the installer warns when it happens.

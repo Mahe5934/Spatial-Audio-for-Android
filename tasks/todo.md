@@ -85,6 +85,36 @@ its `vendor_configs_file` inode label.
       head tracking is not fixable), `docs/MAINTAINER.md` (validation).
 - [x] Version 0.4.0 / 9; device test both directions, incl. after reboot.
 
+## 0.4.1 — crash-safe off + health report
+
+Bug: with the module installed and the toggle off, Nothing's Settings Bluetooth
+device page crashed (`java.lang.IllegalStateException: Can't get output without a
+spatializer`, from `SpatializerHelper.getOutput` via
+`Spatializer.setOnSpatializerOutputChangedListener`, called unconditionally in
+`onResume`). The v1 live toggle caused it: any runtime teardown leaves the
+framework without a live effect handle, or with a stale level.
+
+- [x] Root cause recorded in `docs/DESIGN.md`; `off` is now "strip the effect
+      from the config, apply at the next boot". After that boot the framework is
+      `STATE_NOT_SUPPORTED`, level 0, OEM page has no Spatial audio row, no crash.
+- [x] Rejected the `audio_device_inventory` alternative on evidence: the
+      `saEnabled` flag is only read at `AudioService` init, so it is not a live
+      toggle either, and it rewrites a user setting.
+- [x] `toggle.sh`: `on` live (audioserver restart + poll), `off` saved +
+      `health=pending_reboot`, status/health keys, `SPATIALIZER_SO` probe
+      override for tests.
+- [x] Effect detection by descriptor (`Multichannel Spatializer`), not the word
+      "spatializer" — the policy keeps `immersive_out` and the flinger keeps
+      old `SPATIALIZER` thread lines, so the old check lied.
+- [x] `webroot/index.html`: generic wording (no single headset named), health
+      panel, "reboot to apply" affordance, "tested on one device only" note.
+- [x] `tests/test_toggle.sh`: all seven health verdicts from stubbed
+      dumpsys/logcat; wired into CI and README.
+- [x] Device-verified both directions: off+reboot → page opens, no Spatial audio
+      row, no crash (`crashes=0`); on live → row back, `state=5`, no crash.
+- [x] Version 0.4.1 / 10, installed over the old module and rebooted;
+      `toggle.sh`/`webroot` on device byte-identical to the repo.
+
 ## Not done / open
 
 - [ ] AIDL-ABI spatializer for pure-AIDL ROMs. Not buildable out of tree (see

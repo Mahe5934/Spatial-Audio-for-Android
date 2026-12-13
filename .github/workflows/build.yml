@@ -21,6 +21,7 @@ jobs:
           bash tests/test_patch.sh
           bash tests/test_install.sh
           bash tests/test_blob.sh
+          bash tests/test_toggle.sh
 
       - name: verify blobs
         run: python3 tools/fetch_blobs.py --check

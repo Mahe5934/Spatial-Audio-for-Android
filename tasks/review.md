@@ -85,6 +85,30 @@ NoMount, stock policy without a spatializer output).
   `test_install.sh`, `test_blob.sh`, and the zip's `toggle.sh`/`webroot`
   hashes match the files installed on the device.
 
+## v0.4.1 — crash-safe off + health report (validated on the same phone)
+
+- Reproduced the reported bug and found the cause: `logcat -b crash` on the
+  Nothing ROM shows `IllegalStateException: Can't get output without a
+  spatializer` at `SpatializerHelper.getOutput` ← `AudioService
+  .getSpatializerOutput` ← `Spatializer.setOnSpatializerOutputChangedListener`
+  ← the OEM Bluetooth device page's `onResume`.
+- Confirmed in the OEM APK (`dexdump`): the page registers those listeners
+  unconditionally but only *adds* the Spatial audio preference when
+  `getImmersiveAudioLevel() != NONE`. So the safe off is "no spatializer at all,
+  as on a stock ROM", not "spatializer present but disabled".
+- Device test, off + reboot: `config=off effect=missing state=1 level=0
+  crashes=0`, Bluetooth device page opens, no Spatial audio row, `logcat -b
+  crash` empty. Then `on` live: `state=5 enabled=true`, row back, page still fine.
+- Health verdicts covered offline by `tests/test_toggle.sh` (stubbed
+  dumpsys/logcat): working, idle, not_loaded, crashed, pending_reboot, disabled,
+  not_mounted.
+- Effect detection was wrong before this change: matching "spatializer" in the
+  flinger matched historical `SPATIALIZER` output-thread lines and the policy's
+  `immersive_out` profile, so it reported `effect=loaded` with the effect gone.
+  It now matches the effect descriptor.
+- Waiting cost: `on` takes 10–25 s (audioserver restart + poll); `off` needs a
+  reboot, which the page states. Both are documented in `docs/DESIGN.md`.
+
 ## Still open
 
 - Pure-AIDL effect HALs: no AIDL-ABI spatializer blob exists in the dumps we

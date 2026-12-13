@@ -58,16 +58,21 @@ ls /vendor/bin/hw | grep -i audio        # AIDL service binary?
 ls /vendor/lib64/soundfx | head          # legacy AELI libs, or *aidl.so?
 ```
 
-WebUI switch (live, no reboot):
+WebUI switch:
 
 ```sh
 M=/data/adb/modules/spatial_audio_aidl
-sh $M/toggle.sh status        # effect=on enabled=enabled headtracker=unavailable
-sh $M/toggle.sh off           # effect=off enabled=disabled
-sh $M/toggle.sh on            # effect=on  enabled=enabled
+sh $M/toggle.sh status        # config/mounted/effect/enabled/state/level/crashes/health
+sh $M/toggle.sh on            # live: restart audioserver, wait for isSpatializerEnabled
+sh $M/toggle.sh off           # saved now, applied by the next reboot
+sh $M/toggle.sh status        # after reboot: effect=missing state=1 level=0 health=disabled
 ls -Z $(find $M/vendor $M/system/vendor -name 'audio_effects*.xml' | head -1)
                               # must stay vendor_configs_file after a toggle
+logcat -b crash -d            # must not contain "Can't get output without a spatializer"
 ```
+
+Off needs the reboot on purpose: see "WebUI on/off" in `docs/DESIGN.md`. While the
+config is off but the effect is still loaded, `health=pending_reboot`.
 
 Head tracking is a hardware feature, not a config one. Confirm with:
 

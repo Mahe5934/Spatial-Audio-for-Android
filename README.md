@@ -43,20 +43,44 @@ available.
 ## WebUI switch (KernelSU-Next)
 
 Open the module in the KernelSU-Next manager and tap **WebUI** (globe icon). The
-switch turns the **phone's** spatializer on or off live: it adds or removes the
-two effect entries from the module's own effects config and restarts
-`audioserver` (roughly 1–5 s of audio interruption, no reboot). The stock
-partition is never touched.
+switch adds or removes the two effect entries from the module's own effects
+config; the stock partition is never touched.
 
-Turn it **off** when using earbuds that already do spatial audio (Galaxy Buds3
-Pro "360 Audio", and similar). Two spatializers on one stream double-process it
-and sound worse. The status panel also shows whether head tracking is available.
+- **On** applies immediately: restart `audioserver` (1–5 s of audio
+  interruption), no reboot.
+- **Off** is saved now and applied by the next reboot. Removing the effect at
+  runtime leaves the framework reporting a spatializer level with no effect
+  behind it, and the OEM Settings Bluetooth device page calls
+  `Spatializer.getOutput()` unconditionally, which throws in that state and
+  crashes the page. After the reboot the framework is back to "no spatializer
+  supported" — the same state as a stock ROM without the module — and that page
+  works normally.
+
+Turn it **off** when your headset already does spatial audio (Galaxy Buds3 Pro
+"360 Audio", and similar). Two spatializers on one stream double-process it and
+sound worse.
+
+The status panel reports module health: whether the module is mounted, whether
+the effect is registered with `audioserver`, whether the framework is actually
+spatializing, whether head tracking is available, and a crash/error count from
+the logs. It also works headless:
+
+```sh
+sh /data/adb/modules/spatial_audio_*/toggle.sh status|on|off|toggle
+```
 
 Head tracking is a **headset hardware** feature: Android only enables it when the
 headset exposes an `android.sensor.head_tracker` dynamic sensor tied to its
-Bluetooth address. This phone has no such sensor, so no module, property or
-policy change can add head tracking to an earbud. Use the buds' own 360 Audio for
-head tracking.
+Bluetooth address. No module, property or policy change can add head tracking to
+a headset that does not report one. Use the headset's own 360 Audio for head
+tracking.
+
+## Tested on
+
+One device only: a Nothing Phone (2), Android 16, QSSI vendor, KernelSU-Next with
+NoMount. The code is meant to be device-generic (it discovers configs instead of
+hard-coding paths), but nothing was verified anywhere else — other ROMs, other
+managers or other audio HALs may need changes, and there is no guarantee.
 
 ## How it works
 
@@ -117,7 +141,7 @@ the module directory is changed.
 ```
 customize.sh              installer: guards, blob copy, config patching, labels
 system.prop               props applied by the manager at boot
-toggle.sh                 WebUI switch: edit effects config + restart audioserver
+toggle.sh                 WebUI switch + health report (config edit, reboot to apply off)
 webroot/                  WebUI page served by the KernelSU-Next manager
 lib/common.sh             installer helpers, HAL detection, AELI probe, labels
 lib/effects.sh            config discovery + idempotent effects XML patch
@@ -138,6 +162,7 @@ python tools/fetch_blobs.py --check   # verify pinned (patched) blobs
 bash tests/test_patch.sh              # XML patch self-check
 bash tests/test_install.sh            # installer matrix self-check
 bash tests/test_blob.sh               # blob symbol-patch self-check
+bash tests/test_toggle.sh             # WebUI status/health self-check
 bash build.sh                         # dist/spatial_audio_{aidl,non-aidl}.zip
 ```
 

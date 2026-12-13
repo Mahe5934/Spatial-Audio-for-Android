@@ -31,14 +31,16 @@
         border-top:1px solid #24262c; font-size:14px; }
   .kv:first-child { border-top:0; }
   .ok { color:#5ad27a; } .bad { color:#ff8a8a; } .warn { color:#ffc45e; }
-  .ref { margin-top:12px; background:#262932; color:#dfe3ea;
+  .btn { margin-top:12px; background:#262932; color:#dfe3ea;
          border:1px solid #343843; border-radius:10px; padding:8px 12px;
-         font:inherit; font-size:13px; }
+         font:inherit; font-size:13px; cursor:pointer; }
+  .btn.primary { background:#243456; border-color:#33518c; color:#dfe8ff; }
+  .hide { display:none; }
 </style>
 </head>
 <body>
   <h1>Spatial Audio</h1>
-  <div class="sub" id="where">Phone spatializer</div>
+  <div class="sub">Phone spatializer · module control</div>
 
   <div class="card">
     <div class="row">
@@ -49,40 +51,52 @@
       <button class="sw" id="sw" role="switch" aria-checked="false"
               aria-label="Phone spatializer"></button>
     </div>
+    <div id="rebootRow" class="hide">
+      <button class="btn primary" id="reboot">Reboot to apply</button>
+      <div class="note" style="margin-top:8px">Kept on until reboot: turning the
+        effect off while audio is running breaks Settings' Bluetooth device page
+        on some OEM ROMs.</div>
+    </div>
   </div>
 
   <div class="card">
-    <div class="kv"><span>Effect registered</span><span id="effect">—</span></div>
+    <div class="kv"><span>Module</span><span id="mounted">—</span></div>
+    <div class="kv"><span>Effect</span><span id="effect">—</span></div>
     <div class="kv"><span>Framework</span><span id="enabled">—</span></div>
     <div class="kv"><span>Head tracking</span><span id="head">—</span></div>
-    <button class="ref" id="refresh">Refresh</button>
+    <div class="kv"><span>Health</span><span id="health">—</span></div>
+    <div class="kv"><span>Crash log entries</span><span id="crashes">—</span></div>
+    <button class="btn" id="refresh">Refresh status</button>
   </div>
 
   <div class="card note">
-    This is the phone's own spatializer. With Galaxy Buds3 Pro (or any buds that
-    have their own spatial audio), turn it <b>off</b> and use the buds' 360
-    Audio instead. Running both spatializes the audio twice, and head tracking
-    can only ever come from the headset's own hardware.
+    Turn this off when a headset does its own spatial audio, so the sound is not
+    processed twice. Head tracking always comes from the headset's own hardware;
+    this module only adds the phone effect.
+  </div>
+
+  <div class="card note">
+    Tested on a Nothing Phone (2) with Android 16 only. It may work on other
+    devices, but that is untested and not guaranteed.
   </div>
 
 <script>
   var ksu = window.ksu;
   var $ = function (id) { return document.getElementById(id); };
   var busy = false;
-  // One module of this project is installed per device, so the glob resolves to
-  // its toggle.sh without asking the manager for a module directory.
-  var TOGGLE = "sh /data/adb/modules/spatial_audio_*/toggle.sh";
+  // One module of this project is installed per device.
+  var BASE = "sh /data/adb/modules/spatial_audio_*/toggle.sh";
 
   // KernelSU-Next WebUI: ksu.exec(command, options, callbackName) and the
   // manager calls window[callbackName](errno, stdout, stderr).
-  function run(arg, cb) {
+  function run(cmd, cb) {
     var name = "_spatial_cb_" + Date.now() + "_" + Math.floor(Math.random() * 1e4);
     window[name] = function (errno, out, err) {
       delete window[name];
       cb(errno, out || "", err || "");
     };
     try {
-      ksu.exec(TOGGLE + " " + arg, "{}", name);
+      ksu.exec(cmd, "{}", name);
     } catch (e) {
       delete window[name];
       cb(1, "", String(e));
@@ -98,37 +112,63 @@
     return o;
   }
 
-  function label(el, text, cls) {
+  function set(el, text, cls) {
     el.textContent = text;
     el.className = cls || "";
   }
 
+  var HEALTH = {
+    working: ["Working", "ok"],
+    idle: ["Loaded, not engaged", "warn"],
+    pending_reboot: ["Off after reboot", "warn"],
+    disabled: ["Off", ""],
+    not_mounted: ["Module not mounted", "bad"],
+    not_loaded: ["Effect failed to load", "bad"],
+    crashed: ["Crash detected", "bad"]
+  };
+
   function paint(s) {
-    var on = s.effect === "on";
+    var on = s.config === "on";
     $("sw").setAttribute("aria-checked", on ? "true" : "false");
-    label($("effect"), on ? "Yes" : "No", on ? "ok" : "bad");
-    label($("enabled"),
-          s.enabled === "enabled" ? "Spatializing" :
-          s.enabled === "disabled" ? "Off" : "Unknown",
-          s.enabled === "enabled" ? "ok" : "bad");
-    label($("head"),
-          s.headtracker === "available" ? "Available" :
-          s.headtracker === "unavailable" ? "Hardware not present" : "Unknown",
-          s.headtracker === "available" ? "ok" : "warn");
+    $("sw").disabled = false;
+
+    set($("mounted"), s.mounted === "yes" ? "Mounted" : "Not mounted",
+        s.mounted === "yes" ? "ok" : "bad");
+    set($("effect"),
+        s.effect === "loaded" ? "Loaded" : on ? "Missing" : "Removed",
+        s.effect === "loaded" ? "ok" : on ? "bad" : "");
+    set($("enabled"),
+        s.enabled === "true" ? "Spatializing" :
+        s.enabled === "false" ? "Not spatializing" : "Unknown",
+        s.enabled === "true" ? "ok" : "warn");
+    set($("head"),
+        s.headtracker === "available" ? "Available" :
+        s.headtracker === "unavailable" ? "Not present" : "Unknown",
+        s.headtracker === "available" ? "ok" : "warn");
+
+    var h = HEALTH[s.health] || ["Unknown", "warn"];
+    set($("health"), h[0], h[1]);
+    set($("crashes"), (s.crashes || "0") + (s.errors && s.errors !== "0"
+        ? " (+" + s.errors + " load errors)" : ""),
+        (s.crashes || "0") === "0" ? "ok" : "bad");
+
+    $("rebootRow").className = s.health === "pending_reboot" ? "" : "hide";
     $("state").textContent = on
-      ? "Enabled — the phone is spatializing"
-      : "Disabled — the headset does it";
+      ? (s.enabled === "true" ? "On — the phone is spatializing"
+                              : "On — waiting for a spatializable output")
+      : "Off — the phone effect is removed"
+        + (s.health === "pending_reboot" ? ", applies after reboot" : "");
   }
 
   function unavailable() {
     $("state").textContent = "Open this page from the KernelSU-Next manager";
     $("sw").disabled = true;
-    $("where").textContent = "Phone spatializer · module not found";
+    $("mounted").textContent = "Unknown";
   }
 
   function refresh() {
     if (!ksu) return unavailable();
-    run("status", function (errno, out) {
+    run(BASE + " status", function (errno, out) {
       if (errno !== 0) return unavailable();
       paint(parse(out));
     });
@@ -136,16 +176,17 @@
 
   function done(errno, out, err) {
     busy = false;
-    $("sw").disabled = false;
     if (errno !== 0) {
+      $("sw").disabled = false;
       if (ksu.toast) ksu.toast("Toggle failed");
       if (err) console.log(err);
       $("state").textContent = "Toggle failed — see the manager log";
       return;
     }
-    paint(parse(out));
-    if (ksu.toast) ksu.toast(parse(out).effect === "on"
-      ? "Phone spatializer on" : "Phone spatializer off");
+    var s = parse(out);
+    paint(s);
+    if (ksu.toast) ksu.toast(s.health === "pending_reboot"
+      ? "Off after reboot" : s.config === "on" ? "Spatial audio on" : "Spatial audio off");
   }
 
   $("sw").addEventListener("click", function () {
@@ -153,11 +194,15 @@
     busy = true;
     $("sw").disabled = true;
     var turnOn = $("sw").getAttribute("aria-checked") !== "true";
-    $("state").textContent = "Restarting audioserver…";
-    run(turnOn ? "on" : "off", done);
+    $("state").textContent = turnOn ? "Restarting audioserver…" : "Saving…";
+    run(BASE + (turnOn ? " on" : " off"), done);
   });
 
   $("refresh").addEventListener("click", refresh);
+  $("reboot").addEventListener("click", function () {
+    if (ksu.toast) ksu.toast("Rebooting");
+    run("svc power reboot", function () {});
+  });
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden && !busy) refresh();
   });
