@@ -41,3 +41,8 @@ install_effects_configs "$MODPATH"
 [ "$EFFECTS_PATCHED" -gt 0 ] || die "No patchable audio effects config found on this device."
 rm -rf "$MODPATH/blobs"
 log "Installed ${FLAVOR_NAME} package, $EFFECTS_PATCHED config(s) patched."
+
+# customize.sh is sourced by the installer, so strict mode must not leak: the
+# installer reads unset variables such as $REPLACE afterwards and `-u` would
+# abort the install with "REPLACE: parameter not set".
+set +eu

@@ -3,8 +3,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")" && pwd)
-VERSION=0.3.0
-VERSIONCODE=5
+VERSION=0.3.1
+VERSIONCODE=6
 DIST="$ROOT/dist"
 
 PY=$(command -v python3 || command -v python) || { echo "python is required to build the zips" >&2; exit 1; }
