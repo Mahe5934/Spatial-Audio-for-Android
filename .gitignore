@@ -37,3 +37,6 @@ dist/
 
 # Python
 __pycache__/
+
+# Local agent notes (not for the repo)
+Project.md
