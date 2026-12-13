@@ -207,6 +207,9 @@ disabling it) restores the stock config on the next boot.
   None of the tested headsets expose one, so head tracking stays `DISABLED`; the
   WebUI reports it honestly instead of pretending.
 - 32-bit devices are unsupported: the dumped library is aarch64 only.
+- Installing or updating the module re-runs `customize.sh`, which patches the
+  effects config, so an update turns the effect back on. Nothing is lost (the
+  switch works as before), but a user who left it off has to switch it off again.
 - Configs under `/odm/etc` are patched through `system/odm`, which not every
   manager mounts; the installer warns when it happens.
 - ROMs whose effect HAL is AIDL-only cannot load this blob. AIDL effect
