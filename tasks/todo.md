@@ -140,6 +140,26 @@ effect.
       stale `toggle.sh` gone, Bluetooth device page fine.
 - [x] Author/update metadata now Mahe5934 instead of the previous maintainer.
 
+## 0.4.3 — refuse ROMs that already have it, fix release uploads
+
+- [x] `existing_spatializer()` in `lib/effects.sh`: a config that already
+      declares `libspatialaudio.so` or the framework's UUID `cc4677de-…` means
+      the ROM ships the effect. `customize.sh` aborts with that path instead of
+      patching twice.
+- [x] Own-install exclusion: a live config byte-identical to the module's copy
+      (`/data/adb/modules[_update]/<id>/…`) is our previous install, so updates
+      are not refused. Verified on the device: 0.4.3 installed over 0.4.2
+      without aborting.
+- [x] `tests/test_install.sh`: stock detection, own-overlay exclusion, plain
+      config false positive.
+- [x] Release pipeline: tag builds failed at `softprops/action-gh-release`
+      because the default token is read-only, so no release assets existed and
+      the in-module updater had nothing to download. Added
+      `permissions: contents: write`.
+- [x] Verified after the tag: workflow success, release `v0.4.3` carries both
+      zips and both update JSONs, and `releases/latest/download/update-aidl.json`
+      returns 0.4.3 / 12 with a working zip URL.
+
 ## Not done / open
 
 - [ ] AIDL-ABI spatializer for pure-AIDL ROMs. Not buildable out of tree (see

@@ -129,6 +129,23 @@ NoMount, stock policy without a spatializer output).
   switch have no per-device off; the remaining option there is disabling the
   module (reboot), which is the same cost as any module-level switch would have.
 
+## v0.4.3 — install guard and release fix
+
+- Installer guard: the live effects config is scanned for `libspatialaudio.so`
+  or `cc4677de-ff72-11eb-9a03-0242ac130003`; a hit with no matching module copy
+  aborts the install (Pixel / OEM builds that already ship the spatializer).
+  Unit-tested in `tests/test_install.sh` with three cases, including the false
+  positive on a plain config.
+- The guard would have refused every update, so it compares the live file with
+  the module copy first. Proven on the device: 0.4.3 over 0.4.2 installed
+  normally, `status.sh` still `health=working` after a reboot.
+- Release pipeline: every tag build had `release: failure` and the repo had zero
+  releases, so the in-module updater pointed at assets that did not exist. Cause
+  is the read-only default token; fixed with `permissions: contents: write`.
+  Checked after pushing v0.4.3: run `completed success`, release has
+  `spatial_audio_aidl.zip`, `spatial_audio_non-aidl.zip`, `update-aidl.json`,
+  `update-hidl.json`, and the latest/download URL serves 0.4.3 / 12.
+
 ## Still open
 
 - Pure-AIDL effect HALs: no AIDL-ABI spatializer blob exists in the dumps we
